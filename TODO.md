@@ -71,11 +71,20 @@ limitation into the README.
   register 0xE0 over FF-A and registers an "ASUS ProArt P16 Lid Switch" when ACPI's lid is broken
   (BIOS .303 reportedly fixes the AML). Sent to Leon as LeonMarzollDev/proart-p16-linux#6; installed
   on rtx24 via DKMS for all kernels. Opening the lid wakes it.
-- [ ] **s2idle wakes on its own with the lid closed.** Every wake, lid-open included, comes in on
-  IRQ 72 (`mt-eint` GPIO 20, "ACPI:Event", the EC event line); logind re-suspends after its 30 s
-  holdoff. Seen 2 times in 4 runs, both on AC (charger events suspected), none on battery. Same as
-  omarchy issue #18755 on BIOS .303; omarchy-pkgs#1958 works on coordinated s2idle. Costs battery,
-  not safety.
+- [ ] **s2idle wakes on its own.** Every wake, lid-open included, comes in on IRQ 72 (`mt-eint`
+  GPIO 20, "ACPI:Event", the EC event line); logind re-suspends after its 30 s holdoff. On BIOS
+  305 (2026-11-30) every s2idle ended 4-5 s in, on AC and battery, lid open or closed: the AML
+  trace is `_EVT(0x14)` -> `QEVT(0xFB)` -> `Notify(\_TZ.THZ0, 0x81)`, thermal housekeeping. Same
+  as omarchy issue #18755 on BIOS .303. `gpiolib_acpi.ignore_wake=NVDA9221:00@20` held s2idle
+  (180 s) but stopped the lid from waking it.
+  `patches/ubuntu/0004` (7.3.0-n1x8) runs the EC's event while still suspended and resumes only
+  for a wakeup, as x86 does ([docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md)). Still to do:
+  - on rtx24 without `ignore_wake`: s2idle for minutes, lid open and closed, AC and battery;
+    resume on the lid, the keyboard and the power button; read the decisions with
+    `/sys/power/pm_debug_messages=1`;
+  - remove `ignore_wake` from rtx24's command line once that holds;
+  - report it upstream (linux-acpi, linux-gpio, the IRQ core) and to Omarchy, where it would be
+    a generic arm64 ACPI s2idle `->wake()` rather than power_wrap's.
 - [ ] **SD reader warning on resume:** `Trying to free already-free IRQ 322` (mmc0, `sdhci-pci`, via
   pciehp on resume). Predates proart_battery 1.9; the reader comes back. Kernel side.
 - [ ] **Internal keyboard and touchpad dead after some boots since touchpad firmware
