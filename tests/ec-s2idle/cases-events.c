@@ -107,6 +107,48 @@ static void other_events(void)
 	check_logged(AFTER, true);
 	check_clean();
 
+	for (int v = 0; v < 2; v++) {
+		char n[160];
+
+		/* The EC's rearm replays the second edge as a wakeup; then pin 0x5F fires */
+		snprintf(n, sizeof(n), "two EC thermal events, the second %s, then pin 0x5F", via[v]);
+		begin(n, LAPTOP);
+		WI.chained_sees_masked = v;
+		ec_queue(EV_THERMAL);
+		ec_queue(EV_THERMAL);
+		SLEEPS({ EC_IRQ });
+		late_irq = NVM_IRQ;
+		late_at_wake = 2;
+		suspend();
+		check("resumes", "resumed", outcome());
+		evts(1, 1);
+		nvm_evts(0, 1);
+		checki("both thermal events handled", 2, FW.thermal_checks);
+		check_device_check();
+		check("IRQ 72 after resume", "depth=0", irq_state(EC_IRQ));
+		check_clean();
+
+		/*
+		 * The same replay, then no other event: the next EC event is handled asleep, and
+		 * the lid's edge during its _EVT (through irq_can_handle_actions() when the chained
+		 * handler passes it on) is replayed by the rearm, so the lid resumes
+		 */
+		snprintf(n, sizeof(n), "EC thermal, thermal, lid opened, each edge %s", via[v]);
+		begin(n, LAPTOP);
+		WI.chained_sees_masked = v;
+		ec_queue(EV_THERMAL);
+		ec_queue(EV_THERMAL);
+		ec_queue(EV_LID_OPEN);
+		SLEEPS({ EC_IRQ });
+		suspend();
+		check("resumes on the lid", "resumed", outcome());
+		evts(3, 0);
+		checki("both thermal events handled", 2, FW.thermal_checks);
+		checki("lid wakeup", 1, lid_dev.events);
+		check("IRQ 72 after resume", "depth=0", irq_state(EC_IRQ));
+		check_clean();
+	}
+
 	begin("pin 0x5F first in _AEI, EC thermal event", (struct opts){ .nvm_first = true });
 	ec_queue(EV_THERMAL);
 	SLEEPS({ EC_IRQ });

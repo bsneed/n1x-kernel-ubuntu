@@ -55,8 +55,20 @@ there.
 
 ## What 0004 does
 
-Four pieces, from the bottom up:
+Five pieces, from the bottom up:
 
+- **genirq: `irq_pm_handle_wakeup()` clears `IRQS_REPLAY`.** When the IRQ core resends a pending
+  edge interrupt, it sets `IRQS_REPLAY` and won't resend it again until a flow handler has handed
+  it to its actions (`irq_can_handle_actions()` clears the flag). A resend that lands on an armed
+  wakeup interrupt goes to `irq_pm_handle_wakeup()` instead, which marks it pending again but left
+  the flag set: neither a rearm nor resume would replay it, and the event was lost until the device
+  triggered again. On the P16 that resend comes from rearming the EC's IRQ after an EC event came
+  during `_EVT`, if `mt-eint`'s chained handler passes on edges of a masked line; when pin 0x5F
+  then wakes the system, resume wouldn't run that EC event's `_EVT`. On every machine the change
+  affects only an interrupt whose resend was taken as a wakeup: it is replayed later instead of
+  being lost. (Without another wake event the flag doesn't matter: the next EC event is handled in
+  suspend, and an edge during its `_EVT` goes through `irq_can_handle_actions()`, which clears it.
+  The harness has both cases.)
 - **kernel/irq: `clear_wake_irq_pending()`.** A wakeup interrupt that fires while suspended is
   disabled and marked pending (`irq_pm_handle_wakeup()`), so that `rearm_wake_irq()` and resume
   replay it. For an edge interrupt that replay is a new wakeup at once: after handling the event,
@@ -145,13 +157,14 @@ table-load work. On the N1x laptops:
 
 | Machine | What happens |
 |---|---|
-| x86 | `power_wrap` isn't built (arm64 only); `sleep.c` owns the s2idle ops and `acpi_s2idle_wakeup()`, unchanged. |
+| x86 | `power_wrap` isn't built (arm64 only); `sleep.c` owns the s2idle ops and `acpi_s2idle_wakeup()`, unchanged. The genirq change applies (below). |
 | arm64 ACPI without `power_wrap` | No s2idle ops; `acpi_s2idle_wakeup()` stays false. |
 | GB10 desktops (DGX Spark, Ascent GX10) | Same platform id (MT8901) but no `NVDA0200`: `pwrap_s2idle_init()` registers nothing. |
 | N1x laptops | The ops are registered (MT8901 and `NVDA0200`). |
 | N1x laptop with `gpiolib_acpi.ignore_wake=NVDA9221:00@20`, or with the EC elsewhere | The line is no wake event: the ops do nothing, and suspend works as before 0004 (with `ignore_wake`, the lid still doesn't wake it). |
 
-On an N1x laptop with the EC's line one more thing changes: a lid opened or a power
+Everywhere: an interrupt whose resend was taken as a wakeup is replayed later instead of being lost
+(genirq). On an N1x laptop with the EC's line one more thing changes: a lid opened or a power
 button `Notify` while the system is going to sleep (after `->prepare()`) now aborts the suspend, as
 on x86.
 
@@ -192,12 +205,12 @@ resend keyed on the trigger type), the PM core's wakeup accounting, `s2idle_loop
 firmware with both wake events, `acpi_scan_lock` and the hotplug work: housekeeping sleeps; lid,
 power button and low battery resume; the keyboard alone or with an EC event resumes; an EC event
 during `_EVT` is kept and handled once; pin 0x5F alone, with the EC, with the EC and the keyboard
-(three orders) and during the EC's `_EVT` resumes with each `_EVT` once
+(three orders), during the EC's `_EVT`, and after a replayed EC wakeup resumes with each `_EVT` once
 and its hotplug work after the devices resumed; a wakeup event before the first sleep;
 `ignore_wake`, the EC on another controller, the GB10 and other platforms, the GPIO controller
 going away. Mutants of the patch (the trigger forgotten after `_EVT`, no wakeup cancelled, no flag,
-no flush, no gate, no rearm, another event serviced, the wrong line matched, no lock, ...) each
-fail it.
+no flush, no gate, no rearm, another event serviced, the wrong line matched, no lock, `IRQS_REPLAY`
+kept, ...) each fail it.
 
 ## Not known, and limits
 
@@ -208,6 +221,7 @@ fail it.
   suspend as before 0004 (as on x86).
 - Upstream would rather see this as a generic arm64 ACPI s2idle `->wake()`, not in a vendor
   platform driver. That is a larger change; this is the smallest one that stays on the N1x laptops.
+  The genirq change stands on its own.
 
 Drop it when upstream (or Omarchy) handles ACPI GPIO events during suspend-to-idle on arm64, or the
 N1x firmware stops raising the EC's wake-capable event for housekeeping.

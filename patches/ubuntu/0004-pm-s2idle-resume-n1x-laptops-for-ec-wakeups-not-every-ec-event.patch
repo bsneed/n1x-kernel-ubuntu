@@ -1,4 +1,4 @@
-From 6dfb181872d7622611da2c97b898fe9bf06146dd Mon Sep 17 00:00:00 2001
+From 6ed1cb10482b3c3f1973dc55b6453dfa6ca2f1ed Mon Sep 17 00:00:00 2001
 From: Brandon Sneed <brandon@redf.net>
 Date: Mon, 30 Nov 2026 12:00:00 -0800
 Subject: [PATCH] PM: s2idle: on N1x laptops, resume for EC wakeups, not every
@@ -44,6 +44,25 @@ resumes on any pending wakeup. Omarchy doesn't handle it either
 (omarchy issue #18755, the same symptom on BIOS 303).
 
 What this does:
+
+- genirq: irq_pm_handle_wakeup() clears IRQS_REPLAY. check_irq_resend()
+  sets IRQS_REPLAY when it resends a pending edge interrupt, and
+  refuses to resend it again (-EBUSY, IRQS_PENDING left set) until
+  irq_can_handle_actions() clears it, when a flow handler hands the
+  interrupt to its actions. A resend that reaches an armed wakeup
+  interrupt goes to irq_pm_handle_wakeup() from irq_can_handle_pm()
+  instead: it is marked pending and disabled again, but IRQS_REPLAY
+  stays set, so neither rearm_wake_irq() nor resume replays it, and
+  the trigger is lost until the device triggers again. Clearing it
+  there treats that delivery like any other. On every machine this
+  affects only an interrupt whose resend was taken as a wakeup: it is
+  replayed later instead of being lost. Here the resend comes from
+  rearm_wake_irq() when the EC raised its line again during _EVT and
+  mt-eint's chained handler passed that edge on while the line was
+  masked; if another ACPI GPIO event then wakes the system, resume
+  would not run that EC event's _EVT. (Without another event the flag
+  doesn't matter: the next EC event is handled in suspend, and an
+  edge during its _EVT clears the flag in irq_can_handle_actions().)
 
 - kernel/irq: clear_wake_irq_pending(irq) forgets, under desc->lock,
   the IRQS_PENDING of a wakeup interrupt that triggered while
@@ -153,8 +172,8 @@ Signed-off-by: Brandon Sneed <brandon@redf.net>
  .../mediatek/power_wrap/power_wrap_s2idle.c   | 117 +++++++++++++
  include/linux/acpi.h                          |  25 +++
  include/linux/interrupt.h                     |   3 +-
- kernel/irq/pm.c                               |  27 +++
- 10 files changed, 361 insertions(+), 3 deletions(-)
+ kernel/irq/pm.c                               |  33 ++++
+ 10 files changed, 367 insertions(+), 3 deletions(-)
  create mode 100644 drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c
 
 diff --git a/drivers/acpi/device_pm.c b/drivers/acpi/device_pm.c
@@ -644,10 +663,23 @@ index 3bf969a..d12ebdc 100644
  /**
   * struct irq_affinity_notify - context for notification of IRQ affinity changes
 diff --git a/kernel/irq/pm.c b/kernel/irq/pm.c
-index 99ff654..8810896 100644
+index 99ff654..474967b 100644
 --- a/kernel/irq/pm.c
 +++ b/kernel/irq/pm.c
-@@ -209,6 +209,33 @@ void rearm_wake_irq(unsigned int irq)
+@@ -16,6 +16,12 @@
+ void irq_pm_handle_wakeup(struct irq_desc *desc)
+ {
+ 	irqd_clear(&desc->irq_data, IRQD_WAKEUP_ARMED);
++	/*
++	 * If this is a resend, it has been delivered: let rearm_wake_irq() or
++	 * resume replay the trigger marked pending here, as a resend is
++	 * replayed again once irq_can_handle_actions() has seen it.
++	 */
++	desc->istate &= ~IRQS_REPLAY;
+ 	desc->istate |= IRQS_SUSPENDED | IRQS_PENDING;
+ 	desc->depth++;
+ 	irq_disable(desc);
+@@ -209,6 +215,33 @@ void rearm_wake_irq(unsigned int irq)
  	}
  }
  

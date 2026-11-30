@@ -86,7 +86,8 @@ limitation into the README.
   - on BIOS 305: does `\_SB.GIO0._AEI` still declare pin 0x5F (the NVMe device check, BIOS
     300), is it requested (`NVDA9221:00` line 95 in `/sys/kernel/debug/gpio`), and does it fire;
   - report it upstream (linux-acpi, linux-gpio, the IRQ core) and to Omarchy, where it would be
-    a generic arm64 ACPI s2idle `->wake()` rather than power_wrap's.
+    a generic arm64 ACPI s2idle `->wake()` rather than power_wrap's; the IRQ core's
+    `IRQS_REPLAY` fix in `irq_pm_handle_wakeup()` stands on its own.
 - [ ] **SD reader warning on resume:** `Trying to free already-free IRQ 322` (mmc0, `sdhci-pci`, via
   pciehp on resume). Predates proart_battery 1.9; the reader comes back. Kernel side.
 - [ ] **Internal keyboard and touchpad dead after some boots since touchpad firmware
