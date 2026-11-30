@@ -43,6 +43,8 @@ static int sleep_irqs[8][4], nsleeps, slept;
 static int noirq_irqs[4];		/* fire after the IRQs are suspended, before the loop */
 static int late_irq, late_at_wake;	/* fires once s2idle_enter() took the due IRQs, after
 					   ->wake() call late_at_wake */
+static int hold_irq, hold_at_wake;	/* stays due from ->wake() call hold_at_wake on, until
+					   resume runs it with the IRQs still armed */
 static bool scan_lock_idle;		/* acpi_scan_lock was held when the CPUs went idle */
 static char probe_log[sizeof(W.log)];	/* what power_wrap's probe logged */
 
@@ -105,6 +107,7 @@ static void begin(const char *name, struct opts o)
 	memset(noirq_irqs, 0, sizeof(noirq_irqs));
 	nsleeps = slept = 0;
 	late_irq = late_at_wake = 0;
+	hold_irq = hold_at_wake = 0;
 	scan_lock_idle = false;
 	lid_dev.wakeup = pwrb_dev.wakeup = bat_dev.wakeup = psy_dev.wakeup = true;
 	lid_dev.events = pwrb_dev.events = bat_dev.events = psy_dev.events = 0;
@@ -144,6 +147,8 @@ static void begin(const char *name, struct opts o)
 /* kernel/power/suspend.c's s2idle_enter(): false when nothing is left to wake it */
 static bool s2idle_enter(void)
 {
+	if (hold_irq && W.wakes == hold_at_wake)
+		WI.held_irq = hold_irq;
 	run_irqs();
 	run_hotplug();
 	if (late_irq && W.wakes == late_at_wake) {
@@ -211,6 +216,14 @@ static bool suspend(void)
 	s2idle_loop();
 	if (!W.resumed)
 		return false;
+	if (WI.held_irq) {
+		/*
+		 * dpm_resume_noirq() sleeps in async_synchronize_full(): ksoftirqd runs the held
+		 * resend before resume_device_irqs() disarms the wakeup IRQs
+		 */
+		WI.held_irq = 0;
+		run_irqs();
+	}
 	for (unsigned int i = 0; i < NR_IRQS; i++) {
 		if (!descs[i].thread_fn)
 			continue;

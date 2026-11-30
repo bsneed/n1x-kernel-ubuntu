@@ -44,6 +44,31 @@ static void races(void)
 		check_clean();
 	}
 
+	/*
+	 * R2-01: the rearm resends the second event's edge (the chained handler passed it on during
+	 * _EVT), but ksoftirqd hasn't run the resend tasklet when the keyboard wakes the system.
+	 * ->wake() resumes for the keyboard; the resend then runs during resume, with IRQ 72 still
+	 * armed, and is taken as a wakeup. Resume must still replay it: no pin 0x5F needed.
+	 */
+	begin("two EC thermal events, the rearm's resend held, then the keyboard", LAPTOP);
+	WI.chained_sees_masked = true;
+	ec_queue(EV_THERMAL);
+	ec_queue(EV_THERMAL);
+	SLEEPS({ EC_IRQ });
+	hold_irq = EC_IRQ;
+	hold_at_wake = 2;
+	late_irq = KBD_IRQ;
+	late_at_wake = 2;
+	suspend();
+	check("resumes", "resumed", outcome());
+	checki("->wake() calls", 3, W.wakes);
+	evts(1, 1);
+	checki("both thermal events handled", 2, FW.thermal_checks);
+	checki("the EC's queue drained", 0, FW.nqueue);
+	checki("the keyboard's handler ran", 1, FW.kbd_irqs);
+	check("IRQ 72 after resume", "depth=0", irq_state(EC_IRQ));
+	check_clean();
+
 	begin("EC thermal event before the first sleep", LAPTOP);
 	ec_queue(EV_THERMAL);
 	noirq_irqs[0] = EC_IRQ;

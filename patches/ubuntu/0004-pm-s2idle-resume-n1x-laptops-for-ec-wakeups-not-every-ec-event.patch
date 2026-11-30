@@ -59,10 +59,13 @@ What this does:
   replayed later instead of being lost. Here the resend comes from
   rearm_wake_irq() when the EC raised its line again during _EVT and
   mt-eint's chained handler passed that edge on while the line was
-  masked; if another ACPI GPIO event then wakes the system, resume
-  would not run that EC event's _EVT. (Without another event the flag
-  doesn't matter: the next EC event is handled in suspend, and an
-  edge during its _EVT clears the flag in irq_can_handle_actions().)
+  masked. It is taken as a wakeup that nothing handles in two ways:
+  another wakeup, such as the keyboard, comes before ksoftirqd runs
+  the resend tasklet, so ->wake() resumes and the tasklet runs during
+  resume, while the IRQ is still armed (resume_device_irqs() comes
+  later); or another ACPI GPIO event (pin 0x5F) fires after the
+  resend was taken, so ->wake() resumes without handling anything.
+  Either way resume would not run that EC event's _EVT.
 
 - kernel/irq: clear_wake_irq_pending(irq) forgets, under desc->lock,
   the IRQS_PENDING of a wakeup interrupt that triggered while

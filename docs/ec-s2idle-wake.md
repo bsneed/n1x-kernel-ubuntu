@@ -63,12 +63,18 @@ Five pieces, from the bottom up:
   wakeup interrupt goes to `irq_pm_handle_wakeup()` instead, which marks it pending again but left
   the flag set: neither a rearm nor resume would replay it, and the event was lost until the device
   triggered again. On the P16 that resend comes from rearming the EC's IRQ after an EC event came
-  during `_EVT`, if `mt-eint`'s chained handler passes on edges of a masked line; when pin 0x5F
-  then wakes the system, resume wouldn't run that EC event's `_EVT`. On every machine the change
-  affects only an interrupt whose resend was taken as a wakeup: it is replayed later instead of
-  being lost. (Without another wake event the flag doesn't matter: the next EC event is handled in
-  suspend, and an edge during its `_EVT` goes through `irq_can_handle_actions()`, which clears it.
-  The harness has both cases.)
+  during `_EVT`, if `mt-eint`'s chained handler passes on edges of a masked line. It is taken as a
+  wakeup that nothing handles in two ways:
+  - another wakeup, such as the keyboard, comes before `ksoftirqd` runs the resend tasklet:
+    `->wake()` resumes for it, and the tasklet runs during resume (`dpm_resume_noirq()` waits for
+    async work), while the IRQ is still armed, because `resume_device_irqs()` comes later;
+  - another ACPI GPIO event (pin 0x5F) fires after the resend was taken: `->wake()` resumes
+    without handling anything.
+
+  Either way resume wouldn't run that EC event's `_EVT`. The keyboard case needs no second ACPI
+  GPIO event, so the change doesn't depend on pin 0x5F. On every machine it affects only an
+  interrupt whose resend was taken as a wakeup: it is replayed later instead of being lost. The
+  harness has both cases.
 - **kernel/irq: `clear_wake_irq_pending()`.** A wakeup interrupt that fires while suspended is
   disabled and marked pending (`irq_pm_handle_wakeup()`), so that `rearm_wake_irq()` and resume
   replay it. For an edge interrupt that replay is a new wakeup at once: after handling the event,
@@ -204,9 +210,10 @@ sets for every line, on edge-typed lines: mask and ack first; `mt-eint` masking,
 resend keyed on the trigger type), the PM core's wakeup accounting, `s2idle_loop()` and the P16's
 firmware with both wake events, `acpi_scan_lock` and the hotplug work: housekeeping sleeps; lid,
 power button and low battery resume; the keyboard alone or with an EC event resumes; an EC event
-during `_EVT` is kept and handled once; pin 0x5F alone, with the EC, with the EC and the keyboard
-(three orders), during the EC's `_EVT`, and after a replayed EC wakeup resumes with each `_EVT` once
-and its hotplug work after the devices resumed; a wakeup event before the first sleep;
+during `_EVT` is kept and handled once, also when the rearm's resend is delivered during a resume
+for the keyboard; pin 0x5F alone, with the EC, with the EC and the keyboard (three orders), during
+the EC's `_EVT`, and after a replayed EC wakeup resumes with each `_EVT` once and its hotplug work
+after the devices resumed; a wakeup event before the first sleep;
 `ignore_wake`, the EC on another controller, the GB10 and other platforms, the GPIO controller
 going away. Mutants of the patch (the trigger forgotten after `_EVT`, no wakeup cancelled, no flag,
 no flush, no gate, no rearm, another event serviced, the wrong line matched, no lock, `IRQS_REPLAY`

@@ -16,7 +16,8 @@
  * on a masked line stays latched until the unmask; with WI.chained_sees_masked the chained handler
  * reads it from the status register while it is masked and hands it to handle_level_irq() at
  * once. An interrupt that an unmask or a resend makes due is delivered by run_irqs(), as the CPU
- * takes it once interrupts are on again, never under the lock that made it due.
+ * takes it once interrupts are on again, never under the lock that made it due; WI.held_irq's
+ * stays due (its resend tasklet hasn't run: ksoftirqd hasn't been scheduled yet).
  */
 #define IRQS_REPLAY			0x00000040
 #define IRQS_PENDING			0x00000200
@@ -53,6 +54,7 @@ static struct W2 {
 	bool chained_sees_masked;
 	int request_err;
 	unsigned int wake_err_irq;	/* enable_irq_wake() of this IRQ fails */
+	unsigned int held_irq;		/* run_irqs() leaves it due; 0: none */
 } WI;
 
 static inline void irqd_set(struct irq_data *d, unsigned int m) { d->state |= m; }
@@ -207,7 +209,7 @@ static void run_irqs(void)
 	for (bool again = true; again;) {
 		again = false;
 		for (unsigned int i = 0; i < NR_IRQS; i++) {
-			if (!descs[i].due)
+			if (!descs[i].due || (WI.held_irq && i == WI.held_irq))
 				continue;
 			descs[i].due = false;
 			again = true;
