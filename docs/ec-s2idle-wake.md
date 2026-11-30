@@ -145,9 +145,12 @@ The suspending task holds it from `->begin()` (before devices suspend) to `->end
 resumed), as on x86. A deadlock needs something the suspend or resume path waits for to take the
 lock. In 7.3 with Omarchy's patches, its takers are `scan.c`'s hotplug (`acpi_device_hotplug()`,
 on `kacpi_hotplug_wq`) and boot paths, `acpi_scan_clear_dep_fn()` (async work after a probe calls
-`acpi_dev_clear_dependencies()`), `acpiphp`'s and `dock`'s sysfs eject, `sleep.c` and the
-table-load work. On the N1x laptops:
+`acpi_dev_clear_dependencies()`), `acpiphp`'s and `dock`'s sysfs eject,
+`acpi_scan_hotplug_enabled()` (the `/sys/firmware/acpi/hotplug/*/enabled` store), `sleep.c` and
+the table-load work. On the N1x laptops:
 
+- The sysfs writers can't run while the lock is held: user space is frozen from before `->begin()`
+  to after `->end()`.
 - `power_wrap`, the FF-A EC driver, `mt-eint`, i2c-hid, the mt65xx I2C driver, pciehp, USB4 and
   NVIDIA's 620.73.04 open module call none of them (searched in the n1x7 tree and the module
   source).
