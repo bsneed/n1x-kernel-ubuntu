@@ -19,7 +19,7 @@
  *   gpio-funcs.h   extracted from drivers/gpio/gpiolib-acpi-core.c: the event structs, the
  *                  handlers, request and free of the event IRQs, 0004's s2idle functions
  *   pwrap-funcs.h  extracted from drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c
- *   cases.c        the scenarios
+ *   cases.c, cases-*.c   the scenarios
  * Each check prints "CHECK<TAB>name<TAB>expected<TAB>actual"; the script compares them.
  */
 #include "stubs.h"
@@ -36,11 +36,15 @@ static struct device gio0_dev = { "NVDA9221:00", false }, pwrap_dev = { "NVDA621
 static int gio0_to_irq(struct gpio_chip *gc, unsigned int offset) { (void)gc; return offset + 52; }
 static struct gpio_chip gio0 = { &gio0_dev, gio0_to_irq };
 static struct acpi_gpio_chip *gio0_acpi;
-static struct acpi_gpio_event *ec_event;
+static struct acpi_gpio_event *ec_event, *nvm_event;
 
 /* What is to happen in each sleep: the IRQs that fire, 0-terminated; then nothing more */
 static int sleep_irqs[8][4], nsleeps, slept;
 static int noirq_irqs[4];		/* fire after the IRQs are suspended, before the loop */
+static int late_irq, late_at_wake;	/* fires once s2idle_enter() took the due IRQs, after
+					   ->wake() call late_at_wake */
+static bool scan_lock_idle;		/* acpi_scan_lock was held when the CPUs went idle */
+static char probe_log[sizeof(W.log)];	/* what power_wrap's probe logged */
 
 static void check(const char *name, const char *want, const char *got)
 {
@@ -61,9 +65,31 @@ struct opts {
 	unsigned long long plid;	/* 0: MT8901 */
 	bool desktop;			/* no NVDA0200: a GB10 desktop */
 	int request_err;		/* request_threaded_irq() of the EC event fails */
+	const char *gio;		/* the GPIO controller's name; 0: NVDA9221:00 */
+	bool nvm_first;			/* pin 0x5F's event comes first in _AEI */
+	unsigned int wake_err_irq;	/* enable_irq_wake() of this IRQ fails */
 };
 
-/* A new world: a P16 with the EC event on IRQ 72 and the keyboard on IRQ 93, power_wrap probed */
+/* What acpi_gpiochip_alloc_event() makes of GpioInt(Edge, ActiveLow, ExclusiveAndWake) @pin */
+static struct acpi_gpio_event *gio0_event(unsigned int pin, bool wake)
+{
+	struct acpi_gpio_event *e = calloc(1, sizeof(*e));
+
+	e->handle = &gio0_dev;
+	e->handler = acpi_gpio_irq_handler_evt;
+	e->irq = gio0_to_irq(&gio0, pin);
+	e->irqflags = IRQF_ONESHOT | IRQF_TRIGGER_FALLING;
+	e->irq_is_wake = wake;
+	e->pin = pin;
+	list_add_tail(&e->node, &gio0_acpi->events);
+	acpi_gpiochip_request_irq(gio0_acpi, e);
+	return e;
+}
+
+/*
+ * A new world: a P16 with the EC event on IRQ 72 (pin 0x14), the NVMe's device check on IRQ 147
+ * (pin 0x5F), both in _AEI order, and the keyboard on IRQ 93; power_wrap probed
+ */
 static void begin(const char *name, struct opts o)
 {
 	struct pwrap_driver_data priv = { &pwrap_dev, o.plid ? o.plid : PWRAP_PLID_MT8901 };
@@ -78,35 +104,40 @@ static void begin(const char *name, struct opts o)
 	memset(sleep_irqs, 0, sizeof(sleep_irqs));
 	memset(noirq_irqs, 0, sizeof(noirq_irqs));
 	nsleeps = slept = 0;
+	late_irq = late_at_wake = 0;
+	scan_lock_idle = false;
 	lid_dev.wakeup = pwrb_dev.wakeup = bat_dev.wakeup = psy_dev.wakeup = true;
 	lid_dev.events = pwrb_dev.events = bat_dev.events = psy_dev.events = 0;
 	INIT_LIST_HEAD(&acpi_gpio_wake_events);
 	acpi_gpio_wake_events_lock.locked = false;
 	acpi_s2idle_wakeup_enabled = false;
+	acpi_scan_lock.locked = false;
 	s2idle_ops = NULL;
+	pwrap_s2idle_dev = NULL;
+	pwrap_s2idle_ec = false;
+	once_boot++;
+	gio0_dev.name = o.gio ? o.gio : "NVDA9221:00";
 
 	gio0_acpi = calloc(1, sizeof(*gio0_acpi));
 	gio0_acpi->chip = &gio0;
 	INIT_LIST_HEAD(&gio0_acpi->events);
 	INIT_LIST_HEAD(&gio0_acpi->deferred_req_irqs_list_entry);
 	acpi_gpio_chip_data = gio0_acpi;
+	WI.wake_err_irq = o.wake_err_irq;
+	if (o.nvm_first)
+		nvm_event = gio0_event(NVM_PIN, true);
 	WI.request_err = o.request_err;
-	/* What acpi_gpiochip_alloc_event() makes of GpioInt(Edge, ActiveLow, ExclusiveAndWake) pin 20 */
-	ec_event = calloc(1, sizeof(*ec_event));
-	ec_event->handle = &gio0_dev;
-	ec_event->handler = acpi_gpio_irq_handler_evt;
-	ec_event->irq = EC_IRQ;
-	ec_event->irqflags = IRQF_ONESHOT | IRQF_TRIGGER_FALLING;
-	ec_event->irq_is_wake = !o.not_wake;
-	ec_event->pin = EC_PIN;
-	list_add_tail(&ec_event->node, &gio0_acpi->events);
-	acpi_gpiochip_request_irq(gio0_acpi, ec_event);
+	ec_event = gio0_event(EC_PIN, !o.not_wake);
 	WI.request_err = 0;
+	if (!o.nvm_first)
+		nvm_event = gio0_event(NVM_PIN, true);
+	WI.wake_err_irq = 0;
 
 	request_threaded_irq(KBD_IRQ, NULL, kbd_irq, IRQF_ONESHOT, "i2c_hid", &W);
 	enable_irq_wake(KBD_IRQ);
 
 	pwrap_s2idle_init(&priv, !o.desktop);
+	memcpy(probe_log, W.log, sizeof(probe_log));
 	W.log[0] = 0;
 }
 
@@ -114,9 +145,15 @@ static void begin(const char *name, struct opts o)
 static bool s2idle_enter(void)
 {
 	run_irqs();
+	run_hotplug();
+	if (late_irq && W.wakes == late_at_wake) {
+		edge(late_irq);
+		late_irq = 0;
+	}
 	if (pm_wakeup_pending())
 		return true;
 	W.s2idle_woken = false;
+	scan_lock_idle |= acpi_scan_lock.locked;
 	while (!W.s2idle_woken) {
 		if (slept == nsleeps) {
 			W.asleep = true;
@@ -154,11 +191,18 @@ static void s2idle_loop(void)
 	W.resumed = true;
 }
 
-/* One system suspend to idle: false if it is still asleep when nothing more happens */
+/*
+ * One system suspend to idle (kernel/power/suspend.c's suspend_devices_and_enter() and
+ * suspend_enter()): false if it is still asleep when nothing more happens
+ */
 static bool suspend(void)
 {
 	pm_wakeup_clear(0);
 	W.resumed = W.asleep = false;
+	if (s2idle_ops && s2idle_ops->begin && s2idle_ops->begin())
+		bad("->begin() failed");
+	W.devices_suspended = true;
+	run_hotplug();
 	if (s2idle_ops && s2idle_ops->prepare && s2idle_ops->prepare())
 		bad("->prepare() failed");
 	suspend_device_irqs();
@@ -178,6 +222,11 @@ static bool suspend(void)
 	if (s2idle_ops && s2idle_ops->restore)
 		s2idle_ops->restore();
 	run_notifies();
+	run_hotplug();		/* dpm_resume_early(), dpm_resume(): devices not back yet */
+	W.devices_suspended = false;
+	if (s2idle_ops && s2idle_ops->end)
+		s2idle_ops->end();
+	run_hotplug();
 	return true;
 }
 
@@ -203,7 +252,8 @@ static const char *irq_state(unsigned int irq)
 static void check_clean(void)
 {
 	check("no misuse", "", W.bad);
-	checki("_EVT always gets pin 20", 0, FW.bad_arg);
+	checki("_EVT always gets pin 0x14 or 0x5F", 0, FW.bad_arg);
+	checki("no hotplug work while devices are suspended", 0, FW.hotplug_suspended);
 	checki("the wake list lock is free", 0, acpi_gpio_wake_events_lock.locked);
 	checki("back in process context", 0, W.atomic);
 }
@@ -211,6 +261,7 @@ static void check_clean(void)
 #include "cases.c"
 #include "cases-race.c"
 #include "cases-gate.c"
+#include "cases-events.c"
 
 int main(void)
 {
@@ -218,6 +269,8 @@ int main(void)
 	wakeups();
 	races();
 	gating();
+	other_events();
+	not_found();
 	printf("DONE\t%d\n", checks);
 	return 0;
 }

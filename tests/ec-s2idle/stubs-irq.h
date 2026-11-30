@@ -1,17 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * n1x-kernel-ubuntu - the IRQ core of 7.3 as far as an edge-triggered wakeup interrupt of the
- * MT8901's EINT controller (mt-eint) goes, faked for tests/ec-s2idle/harness.c:
- *   kernel/irq/chip.c     handle_edge_irq() with irq_can_handle_pm(), and the threaded handler
- *   kernel/irq/manage.c   __disable_irq(), __enable_irq(), irq_set_irq_wake(), request/free
- *   kernel/irq/resend.c   check_irq_resend(): an edge's IRQS_PENDING is replayed (by a tasklet)
+ * n1x-kernel-ubuntu - the IRQ core of 7.3 as far as a wakeup interrupt of the MT8901's EINT
+ * controller (mt-eint) goes, faked for tests/ec-s2idle/harness.c:
+ *   kernel/irq/chip.c     handle_level_irq(), the flow handler mt-eint sets for every line
+ *                         (mtk-eint.c: irq_set_chip_and_handler(..., handle_level_irq)) whatever
+ *                         its trigger type: mask_ack_irq() first, then irq_can_handle_pm() and
+ *                         irq_can_handle_actions(); the threaded handler
+ *   kernel/irq/manage.c   __disable_irq(), __enable_irq(), irq_set_irq_wake(), request/free;
+ *                         request records the trigger type (__irq_set_trigger())
+ *   kernel/irq/resend.c   check_irq_resend(), keyed on the trigger type: an edge's IRQS_PENDING
+ *                         is replayed (by a tasklet), a level interrupt's is dropped
  *   kernel/irq/pm.c       suspend_device_irq(); irq_pm_handle_wakeup(), resume_irq() and
  *                         rearm_wake_irq() are the real ones, extracted (pm-funcs.h)
  * mt-eint's irq_disable masks the line (it is mtk_eint_mask), and ack clears its status. An edge
  * on a masked line stays latched until the unmask; with WI.chained_sees_masked the chained handler
- * reads it from the status register while it is masked and hands it to handle_edge_irq() at once.
- * An interrupt that an unmask or a resend makes due is delivered by run_irqs(), as the CPU takes
- * it once interrupts are on again, never under the lock that made it due.
+ * reads it from the status register while it is masked and hands it to handle_level_irq() at
+ * once. An interrupt that an unmask or a resend makes due is delivered by run_irqs(), as the CPU
+ * takes it once interrupts are on again, never under the lock that made it due.
  */
 #define IRQS_REPLAY			0x00000040
 #define IRQS_PENDING			0x00000200
@@ -37,6 +42,7 @@ struct irq_desc {
 	unsigned int irq;
 	irq_handler_t thread_fn;	/* the action; NULL: not requested */
 	void *dev_id;
+	bool level;			/* IRQF_TRIGGER_HIGH or _LOW (irq_settings_is_level()) */
 	bool in_thread;			/* the threaded handler runs */
 	bool latched;			/* an edge the controller holds while masked */
 	bool due;			/* unmasked with an edge latched, or a resend queued */
@@ -46,6 +52,7 @@ static struct irq_desc descs[NR_IRQS];
 static struct W2 {
 	bool chained_sees_masked;
 	int request_err;
+	unsigned int wake_err_irq;	/* enable_irq_wake() of this IRQ fails */
 } WI;
 
 static inline void irqd_set(struct irq_data *d, unsigned int m) { d->state |= m; }
@@ -58,6 +65,10 @@ static inline bool irqd_is_enabled_on_suspend(struct irq_data *d)
 	return d->state & IRQD_IRQ_ENABLED_ON_SUSPEND;
 }
 static inline unsigned int irq_desc_get_irq(struct irq_desc *desc) { return desc->irq; }
+static inline struct irq_data *irq_get_irq_data(unsigned int irq)
+{
+	return irq < NR_IRQS ? &descs[irq].irq_data : NULL;
+}
 static inline void irq_state_set_disabled(struct irq_desc *desc) { irqd_set(&desc->irq_data, IRQD_IRQ_DISABLED); }
 static inline void irq_state_set_masked(struct irq_desc *desc) { irqd_set(&desc->irq_data, IRQD_IRQ_MASKED); }
 
@@ -82,7 +93,7 @@ static inline void __desc_unlock(struct irq_desc **d)
 #define scoped_irqdesc __sd
 
 static void irq_pm_handle_wakeup(struct irq_desc *desc);
-static void handle_edge_irq(struct irq_desc *desc);
+static void handle_level_irq(struct irq_desc *desc);
 
 static void irq_disable(struct irq_desc *desc)
 {
@@ -101,9 +112,13 @@ static void __disable_irq(struct irq_desc *desc)
 	if (!desc->depth++)
 		irq_disable(desc);
 }
-/* check_irq_resend() of an edge interrupt: the pending trigger is replayed by a tasklet */
+/* check_irq_resend(): an edge's pending trigger is replayed by a tasklet, a level's dropped */
 static void check_irq_resend(struct irq_desc *desc)
 {
+	if (desc->level) {
+		desc->istate &= ~IRQS_PENDING;
+		return;
+	}
 	if (desc->istate & IRQS_REPLAY || !(desc->istate & IRQS_PENDING))
 		return;
 	desc->istate &= ~IRQS_PENDING;
@@ -138,23 +153,34 @@ static void run_thread(struct irq_desc *desc)
 	} while (desc->istate & IRQS_PENDING && !irqd_irq_disabled(&desc->irq_data));
 }
 
-static void handle_edge_irq(struct irq_desc *desc)
+/* mask_ack_irq(): mt-eint's mask, and its ack clears the status of the edge being handled */
+static void mask_ack_irq(struct irq_desc *desc)
+{
+	irqd_set(&desc->irq_data, IRQD_IRQ_MASKED);
+	desc->latched = false;
+}
+
+/*
+ * handle_level_irq(): mask and ack, then irq_can_handle_pm() (an armed wakeup interrupt goes to
+ * irq_pm_handle_wakeup(), which marks it pending and disables it) and irq_can_handle_actions()
+ * (no action, or disabled: pending). Else the primary handler wakes the thread; IRQF_ONESHOT
+ * keeps the line masked until the thread is done (cond_unmask_irq() leaves it), and an edge while
+ * the thread runs makes it run again (here: pending, which run_thread() loops on).
+ */
+static void handle_level_irq(struct irq_desc *desc)
 {
 	struct irq_data *d = &desc->irq_data;
 
 	W.atomic++;
-	desc->istate &= ~IRQS_REPLAY;
+	mask_ack_irq(desc);
 	if (irqd_is_wakeup_armed(d)) {
-		/* irq_can_handle_pm(): an armed wakeup interrupt */
 		irq_pm_handle_wakeup(desc);
-		desc->istate |= IRQS_PENDING;
-		irqd_set(d, IRQD_IRQ_MASKED);
 		W.atomic--;
 		return;
 	}
+	desc->istate &= ~IRQS_REPLAY;
 	if (!desc->thread_fn || irqd_irq_disabled(d) || desc->in_thread) {
 		desc->istate |= IRQS_PENDING;
-		irqd_set(d, IRQD_IRQ_MASKED);
 		W.atomic--;
 		return;
 	}
@@ -170,7 +196,7 @@ static void edge(unsigned int irq)
 	if (desc->irq_data.state & IRQD_IRQ_MASKED && !WI.chained_sees_masked)
 		desc->latched = true;
 	else
-		handle_edge_irq(desc);
+		handle_level_irq(desc);
 }
 
 /* The interrupts that are due are taken (a latched edge, or the resend tasklet) */
@@ -185,7 +211,7 @@ static void run_irqs(void)
 				continue;
 			descs[i].due = false;
 			again = true;
-			handle_edge_irq(&descs[i]);
+			handle_level_irq(&descs[i]);
 		}
 	}
 }
@@ -193,11 +219,12 @@ static void run_irqs(void)
 static int request_threaded_irq(unsigned int irq, irq_handler_t handler, irq_handler_t thread_fn,
 				unsigned long flags, const char *name, void *dev)
 {
-	(void)handler, (void)flags, (void)name;
+	(void)handler, (void)name;
 	if (WI.request_err)
 		return WI.request_err;
 	if (descs[irq].thread_fn)
 		bad("IRQ %u requested twice", irq);
+	descs[irq].level = flags & (IRQF_TRIGGER_HIGH | IRQF_TRIGGER_LOW);
 	descs[irq].thread_fn = thread_fn;
 	descs[irq].dev_id = dev;
 	return 0;
@@ -213,6 +240,8 @@ static void free_irq(unsigned int irq, void *dev)
 }
 static int enable_irq_wake(unsigned int irq)
 {
+	if (irq == WI.wake_err_irq)
+		return -22;
 	irqd_set(&descs[irq].irq_data, IRQD_WAKEUP_STATE);
 	return 0;
 }

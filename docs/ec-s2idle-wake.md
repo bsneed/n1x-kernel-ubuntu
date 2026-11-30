@@ -29,11 +29,24 @@ the laptop awake, the firmware says so: `EWAK` sends `Notify(PWRB, 0x02)` when t
 wake reason, and a lid change ends in a `Notify` on the ACPI lid (`PNP0C0D`, which works on BIOS
 305), which wakes the system when the lid opens.
 
+The same `_AEI` declares a second wake-capable event (BIOS 300 tables; 305 not checked):
+
+| Pin | `_EVT` does | What 0004 does with it |
+|---|---|---|
+| 0x14 (20) | the EC's events, above | handles it while suspended; resumes only if it reported a wakeup |
+| 0x5F (95) | `Notify(\_SB.PCI6.RP0.NVM, 1)`: a device check on the NVMe's root port, which queues ACPI hotplug work | never handles it while suspended: it resumes, and its `_EVT` runs once after resume |
+
+The EC's query methods (`SSDT2`) notify `BAT0`, `AC0`, `THZ0`, `THRM`, `FAN0` and `PWRB` with 0x80
+or 0x81, `LCD0` with 0x86 or 0x87 (`BRTN`, from the brightness queries), `ATKD` with 0xFF, and
+`PWRB` with 0x02 (`EWAK`). None of them is a bus check, device check or eject request (0x00, 0x01,
+0x03), so no EC event queues hotplug work. The only such `Notify` in the tables is pin 0x5F's.
+
 On x86 the same design works because `drivers/acpi/sleep.c` gives suspend-to-idle a `->wake()`
-callback (`acpi_s2idle_wake()`): when the EC's interrupt wakes the CPU, it runs the EC's event
-handlers while still suspended, waits for the `Notify` handlers, and resumes only if one of them
-reported a wakeup. arm64 doesn't build `sleep.c` (no `ACPI_SYSTEM_POWER_STATES_SUPPORT`), nothing
-else sets suspend-to-idle ops there, and `s2idle_loop()` resumes on any wakeup interrupt.
+callback (`acpi_s2idle_wake()`): when the EC's GPE wakes the CPU, it runs the EC's event handlers
+while still suspended, waits for the `Notify` handlers, and resumes only if one of them reported a
+wakeup; any other GPE resumes. Its `->begin()` and `->end()` hold `acpi_scan_lock` across the
+suspend. arm64 doesn't build `sleep.c` (no `ACPI_SYSTEM_POWER_STATES_SUPPORT`), nothing else sets
+suspend-to-idle ops there, and `s2idle_loop()` resumes on any wakeup interrupt.
 
 The workaround so far was `gpiolib_acpi.ignore_wake=NVDA9221:00@20`: the EC's IRQ is no wakeup
 source, the laptop stays asleep (180 s, 177 s of it in the deepest state), but opening the lid no
@@ -51,26 +64,40 @@ Four pieces, from the bottom up:
   descriptor's lock, if the interrupt is one that fired and hasn't been rearmed (the condition
   `rearm_wake_irq()` itself checks). No kernel API does that. x86 doesn't need it: its SCI is level
   triggered, and the resend code drops a level interrupt's pending bit.
-- **gpiolib-acpi: `acpi_gpio_s2idle_dispatch()` and `acpi_gpio_s2idle_rearm()`.** ACPI GPIO events
-  whose IRQ is a wakeup source go on one list (a mutex orders it against
-  `acpi_gpiochip_free_interrupts()`). Dispatch, for each of them whose IRQ fired: forget the
-  trigger, cancel the system wakeup it signalled (`pm_system_cancel_wakeup()`), run its handler,
-  the same one the threaded IRQ handler runs (`_EVT(pin)`, `_Exx` or `_Lxx`). Rearm clears those
-  IRQs from the wakeup record (`pm_wakeup_clear()`) and rearms them. It knows nothing about the
-  P16: no device or pin is named.
+- **gpiolib-acpi: `acpi_gpio_s2idle_has_event()`, `acpi_gpio_s2idle_dispatch()` and
+  `acpi_gpio_s2idle_rearm()`.** ACPI GPIO events whose IRQ is a wakeup source go on one list (a
+  mutex orders it against `acpi_gpiochip_free_interrupts()`). The caller names the one event it may
+  handle in suspend by its controller's device name and pin, as `gpiolib_acpi.ignore_wake` does;
+  gpiolib knows no device or pin. `has_event` says whether that event is on the list. `dispatch`
+  handles it only if its IRQ fired and no other event's IRQ on the list did: forget the trigger,
+  cancel the system wakeup it signalled (`pm_system_cancel_wakeup()`), run its handler, the same one
+  the threaded IRQ handler runs (`_EVT(pin)`, `_Exx` or `_Lxx`). If another event fired, it handles
+  nothing: every trigger stays pending, and resume runs each `_EVT` once. Which IRQs fired is read
+  from their wakeup state (set, no longer armed); one that fires after that read signals a wakeup
+  of its own that nothing cancels. `rearm` clears the handled IRQ from the wakeup record
+  (`pm_wakeup_clear()`) and rearms it.
 - **ACPI: `acpi_s2idle_set_wakeup()`.** `acpi_pm_wakeup_event()` (lid opened, power button
   `Notify(0x02)`, battery below its alarm) and device wake notifications are system wakeups only
   while `acpi_s2idle_wakeup()` is true. `sleep.c` makes it true during suspend-to-idle on x86;
   without `sleep.c` it was a stub that always returned false, so those events were recorded and
   ignored. Now the platform's `->prepare()` and `->restore()` set and clear it, as `sleep.c` does.
-- **power_wrap: the suspend-to-idle ops.** `->wake()` is `acpi_s2idle_wake()` for GPIO events:
-  1. no wakeup pending: keep sleeping;
-  2. no ACPI GPIO event fired: resume ("unrelated": the keyboard, the power button key);
-  3. handle the events (dispatch), then let the `Notify` handlers they queued run
-     (`acpi_os_wait_events_complete()`);
-  4. a wakeup pending now (the lid, the power button `Notify`, a low battery, or another source
-     that fired meanwhile): resume;
-  5. else rearm and keep sleeping.
+- **power_wrap: the suspend-to-idle ops.** They name the EC's line, `NVDA9221:00` pin 20.
+  - `->begin()` checks that it is a wake event. It can't be checked at probe: a built-in GPIO
+    controller requests its ACPI events in `late_initcall_sync`, after `power_wrap` probes. If it
+    isn't (`ignore_wake`, or an N1x laptop that wires its EC elsewhere), `mtk_pwrap` logs once
+    "NVDA9221:00 pin 20 is no ACPI GPIO wake event: suspend-to-idle resumes on any wakeup", and
+    the ops do nothing: no lock, no flag, `->wake()` is `pm_wakeup_pending()`. Suspend works as
+    without them.
+  - If it is, `->begin()` takes `acpi_scan_lock` and `->end()` releases it, as `sleep.c` does:
+    hotplug work a `Notify` queues during the suspend runs after the devices resumed.
+  - `->wake()` is `acpi_s2idle_wake()` for the EC's line:
+    1. no wakeup pending: keep sleeping;
+    2. the EC's event not handled (it didn't fire, or another ACPI GPIO event fired too): resume
+       (the keyboard, the power button key, pin 0x5F);
+    3. else let the `Notify` handlers its `_EVT` queued run (`acpi_os_wait_events_complete()`);
+    4. a wakeup pending now (the lid, the power button `Notify`, a low battery, or another source
+       that fired meanwhile): resume;
+    5. else rearm and keep sleeping.
 
 ### Why this order
 
@@ -82,15 +109,39 @@ Four pieces, from the bottom up:
   on resume. Forgetting the trigger after `_EVT` would forget that one.
 - **If `->wake()` resumes after handling an event, resume doesn't run that event's `_EVT` again**:
   its trigger is gone. If `->wake()` resumes without handling one (step 2), nothing was forgotten,
-  and resume replays the event once, as before.
+  and resume replays each event once, as before.
+- **One event per wakeup, and only the EC's.** x86 handles only the EC's GPE in suspend. Pin 0x5F
+  is a reason to resume, and its hotplug work must not run while devices are suspended. Handling
+  at most one event also keeps the wakeup accounting whole: the PM core records at most two wakeup
+  IRQs, and a third source that fires then raises no wakeup of its own. Two events cancelled in one
+  pass could put the laptop back to sleep with that source's IRQ disabled; now, if two ACPI GPIO
+  events fire, nothing is cancelled and it resumes.
 - **A wakeup flag, not a count.** Comparing the wakeup event count before and after `_EVT` would
   also count `power_supply_changed()`, which holds a wakeup source until its work has run (on a
   workqueue that isn't frozen), so every battery update would wake the laptop. The ACPI flag
   reports exactly what x86 reports.
 
-## Which machines
+### `acpi_scan_lock` across the suspend
 
-0004 changes nothing on other machines:
+The suspending task holds it from `->begin()` (before devices suspend) to `->end()` (after they
+resumed), as on x86. A deadlock needs something the suspend or resume path waits for to take the
+lock. In 7.3 with Omarchy's patches, its takers are `scan.c`'s hotplug (`acpi_device_hotplug()`,
+on `kacpi_hotplug_wq`) and boot paths, `acpi_scan_clear_dep_fn()` (async work after a probe calls
+`acpi_dev_clear_dependencies()`), `acpiphp`'s and `dock`'s sysfs eject, `sleep.c` and the
+table-load work. On the N1x laptops:
+
+- `power_wrap`, the FF-A EC driver, `mt-eint`, i2c-hid, the mt65xx I2C driver, pciehp, USB4 and
+  NVIDIA's 620.73.04 open module call none of them (searched in the n1x7 tree and the module
+  source).
+- `Notify` handlers, which `->wake()` flushes, only queue hotplug work; nothing on the suspend path
+  flushes `kacpi_hotplug_wq`.
+- Probing, the only source of `acpi_dev_clear_dependencies()` on these machines (gpiolib, I2C
+  adapters, the battery), is blocked from `dpm_prepare()` to `dpm_complete()`.
+- One window remains, shared with x86 since it began to hold the lock: a probe still running when
+  `->begin()` takes it could queue `acpi_scan_clear_dep_fn()` before `dpm_prepare()` waits for
+  async work.
+
+## Which machines
 
 | Machine | What happens |
 |---|---|
@@ -98,11 +149,11 @@ Four pieces, from the bottom up:
 | arm64 ACPI without `power_wrap` | No s2idle ops; `acpi_s2idle_wakeup()` stays false. |
 | GB10 desktops (DGX Spark, Ascent GX10) | Same platform id (MT8901) but no `NVDA0200`: `pwrap_s2idle_init()` registers nothing. |
 | N1x laptops | The ops are registered (MT8901 and `NVDA0200`). |
-| N1x laptop with `gpiolib_acpi.ignore_wake=NVDA9221:00@20` | The EC's IRQ is no wakeup source and on no list: `->wake()` resumes on any wakeup, as before 0004. The lid still doesn't wake it. |
+| N1x laptop with `gpiolib_acpi.ignore_wake=NVDA9221:00@20`, or with the EC elsewhere | The line is no wake event: the ops do nothing, and suspend works as before 0004 (with `ignore_wake`, the lid still doesn't wake it). |
 
-On an N1x laptop one thing changes besides the EC's events: a lid opened or a power button
-`Notify` while the system is going to sleep (after `->prepare()`) now aborts the suspend, as on
-x86.
+On an N1x laptop with the EC's line one more thing changes: a lid opened or a power
+button `Notify` while the system is going to sleep (after `->prepare()`) now aborts the suspend, as
+on x86.
 
 ## Watching it decide
 
@@ -110,7 +161,7 @@ x86.
 echo 1 | sudo tee /sys/power/pm_debug_messages
 systemctl suspend
 # ... wait, then open the lid
-journalctl -k -b | grep -E 'Triggering wakeup|ACPI GPIO|suspend-to-idle'
+journalctl -k -b | grep -E 'Triggering wakeup|ACPI GPIO|EC|suspend-to-idle'
 ```
 
 An EC event that it slept through:
@@ -121,33 +172,38 @@ Handling ACPI GPIO event IRQ 72 (pin 20)
 Rearming ACPI GPIO event IRQ 72 for wakeup
 ```
 
-Opening the lid ends with `Wakeup after ACPI GPIO events`; the keyboard or the power button key
-with `Wakeup unrelated to ACPI GPIO events`. At boot `mtk_pwrap` logs "suspend-to-idle
-resumes for wakeups only, not for every EC event" when it registers the ops.
+Opening the lid ends with `Wakeup after an EC event`; the keyboard or the power button key with
+`Wakeup not from the EC's event alone`, and pin 0x5F with `ACPI GPIO event IRQ <n> (pin 95) is a
+wakeup` before that. At boot `mtk_pwrap` logs "suspend-to-idle sleeps through the events of the EC
+on NVDA9221:00 pin 20" when it registers the ops.
 
 To check on the laptop (n1x8, without `ignore_wake`): suspend with the lid open and closed, on AC
 and on battery, for several minutes. It must stay asleep (`Rearming ...` lines, no resume) and
-resume on opening the lid, the keyboard and the power button.
+resume on opening the lid, the keyboard and the power button. Whether pin 0x5F is requested shows
+in `/sys/kernel/debug/gpio` (`NVDA9221:00` line 95) or as a second "ACPI:Event" in
+`/proc/interrupts`.
 
 ## Tests
 
 `tests/t-ec-s2idle.sh` applies 0004 to the fixtures and runs its functions in
-`tests/ec-s2idle/harness.c`, against a model of the IRQ core (`mt-eint` masking, edge latching,
-the resend), the PM core's wakeup accounting, `s2idle_loop()` and the P16's firmware: housekeeping
-sleeps, lid, power button and low battery resume, the keyboard alone or with an EC event resumes,
-an EC event during `_EVT` is kept and handled once, a wakeup event before the first sleep,
-`ignore_wake`, the GB10 and other platforms, the GPIO controller going away. Mutants of the patch
-(the trigger forgotten after `_EVT`, no wakeup cancelled, no flag, no flush, no gate, no rearm,
-...) each fail it.
+`tests/ec-s2idle/harness.c`, against a model of the IRQ core (`handle_level_irq()`, which `mt-eint`
+sets for every line, on edge-typed lines: mask and ack first; `mt-eint` masking, edge latching, the
+resend keyed on the trigger type), the PM core's wakeup accounting, `s2idle_loop()` and the P16's
+firmware with both wake events, `acpi_scan_lock` and the hotplug work: housekeeping sleeps; lid,
+power button and low battery resume; the keyboard alone or with an EC event resumes; an EC event
+during `_EVT` is kept and handled once; pin 0x5F alone, with the EC, with the EC and the keyboard
+(three orders) and during the EC's `_EVT` resumes with each `_EVT` once
+and its hotplug work after the devices resumed; a wakeup event before the first sleep;
+`ignore_wake`, the EC on another controller, the GB10 and other platforms, the GPIO controller
+going away. Mutants of the patch (the trigger forgotten after `_EVT`, no wakeup cancelled, no flag,
+no flush, no gate, no rearm, another event serviced, the wrong line matched, no lock, ...) each
+fail it.
 
 ## Not known, and limits
 
 - On the P16 itself: whether the EC's line is quiet while `_EVT` runs or comes back at once, how
   often the EC sends housekeeping events while asleep, and what that costs in battery.
-- The PM core records at most two wakeup IRQs. If two ACPI GPIO wakeup events and a third source
-  fire in one sleep, the third isn't counted by the PM core (that is so without 0004 too), and
-  `->wake()` can go back to sleep with that source's IRQ disabled until resume. The P16 has one
-  such event.
+- Whether BIOS 305 still declares pin 0x5F, what triggers it and how often.
 - An EC event during the last steps of the suspend itself, before `s2idle_loop()`, aborts the
   suspend as before 0004 (as on x86).
 - Upstream would rather see this as a generic arm64 ACPI s2idle `->wake()`, not in a vendor

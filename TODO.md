@@ -83,6 +83,8 @@ limitation into the README.
     resume on the lid, the keyboard and the power button; read the decisions with
     `/sys/power/pm_debug_messages=1`;
   - remove `ignore_wake` from rtx24's command line once that holds;
+  - on BIOS 305: does `\_SB.GIO0._AEI` still declare pin 0x5F (the NVMe device check, BIOS
+    300), is it requested (`NVDA9221:00` line 95 in `/sys/kernel/debug/gpio`), and does it fire;
   - report it upstream (linux-acpi, linux-gpio, the IRQ core) and to Omarchy, where it would be
     a generic arm64 ACPI s2idle `->wake()` rather than power_wrap's.
 - [ ] **SD reader warning on resume:** `Trying to free already-free IRQ 322` (mmc0, `sdhci-pci`, via

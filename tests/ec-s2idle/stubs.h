@@ -111,6 +111,7 @@ struct world {
 	bool s2idle_woken;	/* s2idle_wake() called */
 	/* the suspend cycle */
 	bool resumed, asleep;	/* s2idle_loop() broke out; or slept with nothing left to come */
+	bool devices_suspended;	/* between dpm_suspend() and dpm_resume() */
 	int sleeps;		/* times the CPUs went idle */
 	int wakes;		/* ->wake() calls */
 	bool resending;		/* resends queued (stubs-irq.h) */
@@ -146,6 +147,15 @@ static void klog(const char *fmt, ...)
 #define pm_pr_dbg(...) klog(__VA_ARGS__)
 #define dev_info(dev, ...) ((void)(dev), klog(__VA_ARGS__))
 #define dev_err(dev, ...) ((void)(dev), klog(__VA_ARGS__))
+/* dev_info_once(): once per call site and boot; harness.c's begin() boots again (once_boot++) */
+static int once_boot;
+#define dev_info_once(dev, ...) do {						\
+		static int booted_ = -1;					\
+		if (booted_ != once_boot) {					\
+			booted_ = once_boot;					\
+			dev_info(dev, __VA_ARGS__);				\
+		}							\
+	} while (0)
 
 /* --- mutexes and guards (include/linux/cleanup.h) ---------------------------------------------- */
 struct mutex {
@@ -166,6 +176,7 @@ static void mutex_unlock(struct mutex *m)
 		bad("mutex_unlock of an unlocked mutex");
 	m->locked = false;
 }
+#define lockdep_assert_held(m) do { if (!(m)->locked) bad("lockdep: " #m " not held"); } while (0)
 static inline void __mutex_guard_exit(struct mutex **m)
 {
 	if (*m)
@@ -237,6 +248,7 @@ struct device {
 	bool wakeup;
 	int events;		/* wakeup events it reported */
 };
+static inline const char *dev_name(const struct device *dev) { return dev->name; }
 /* pm_wakeup_dev_event(dev, 0, hard): a wakeup event that is over at once */
 static void pm_wakeup_dev_event(struct device *dev, unsigned int msec, bool hard)
 {

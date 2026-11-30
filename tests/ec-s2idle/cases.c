@@ -28,8 +28,9 @@ static void check_logged(const char *line, bool want)
 }
 #define HANDLED "Handling ACPI GPIO event IRQ 72 (pin 20)"
 #define REARMED "Rearming ACPI GPIO event IRQ 72 for wakeup"
-#define UNRELATED "Wakeup unrelated to ACPI GPIO events"
-#define AFTER "Wakeup after ACPI GPIO events"
+#define UNRELATED "Wakeup not from the EC's event alone"
+#define AFTER "Wakeup after an EC event"
+#define NOT_FOUND "NVDA9221:00 pin 20 is no ACPI GPIO wake event: suspend-to-idle resumes on any wakeup"
 
 static const char *wakeup_irqs(void)
 {
@@ -70,6 +71,8 @@ static void housekeeping(void)
 		check_logged(HANDLED, true);
 		check_logged(REARMED, true);
 		check_logged(AFTER, false);
+		checki("acpi_scan_lock held while _EVT ran", 1, FW.scan_lock_in_evt);
+		checki("... and while it sleeps", 1, acpi_scan_lock.locked);
 		if (kinds[i] == EV_BATTERY)
 			checki("a power supply event in progress, no wakeup", 1, W.in_progress);
 		check_clean();
@@ -122,6 +125,7 @@ static void wakeups(void)
 		check_logged(HANDLED, true);
 		check_logged(AFTER, true);
 		check_logged(REARMED, false);
+		checki("acpi_scan_lock released by ->end()", 0, acpi_scan_lock.locked);
 		check_clean();
 	}
 

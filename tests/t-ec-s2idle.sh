@@ -32,10 +32,22 @@ eq "0004 fixtures: 7.3's pm.c, device_pm.c, Omarchy's gpiolib-acpi-core.c" \
 eq "0004: not upstream" 1 "$(grep -c '^n1x-kernel-ubuntu: not upstream\.' "$ECP")"
 eq "0004: why we carry it" 1 "$(grep -c '^Why we carry it: ' "$ECP")"
 eq "0004: the evidence" 2 "$(grep -c -e 'PM: Triggering wakeup from IRQ 72' -e 'QEVT(0xFB) -> Notify(\\_TZ.THZ0, 0x81)' "$ECP")"
+eq "0004: the header names the second wake event" 1 "$(grep -c '^0x5F, whose _EVT is Notify(\\_SB.PCI6.RP0.NVM, 1), a device check on$' "$ECP")"
 eq "0004: signed off" 1 "$(grep -c '^Signed-off-by: Brandon Sneed <brandon@redf.net>$' "$ECP")"
 eq "0004: the files it touches" "drivers/acpi/device_pm.c drivers/acpi/internal.h drivers/gpio/gpiolib-acpi-core.c drivers/soc/mediatek/power_wrap/Makefile drivers/soc/mediatek/power_wrap/inc/power_wrap.h drivers/soc/mediatek/power_wrap/power_wrap.c drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c include/linux/acpi.h include/linux/interrupt.h kernel/irq/pm.c" \
 	"$(sed -n 's|^+++ b/||p' "$ECP" | paste -sd' ' -)"
-eq "0004: no device or pin named in its code" 0 "$(grep '^+' "$ECP" | grep -v '^+++' | grep -c -e NVDA9221 -e 'pin 20' -e 0x14)"
+# The approved design keeps platform policy in power_wrap: gpiolib, the IRQ core and ACPI stay
+# generic (the caller names the event), and power_wrap names the EC's line once.
+for f in kernel/irq/pm.c drivers/acpi/device_pm.c drivers/acpi/internal.h drivers/gpio/gpiolib-acpi-core.c \
+	include/linux/acpi.h include/linux/interrupt.h; do
+	eq "0004: no device or pin named in $f" 0 \
+		"$(patch_part "$f" | grep '^+[^+]' | grep -c -i -e NVDA -e 'pin 20' -e 0x14 -e 0x5F -e '\<20\>')"
+done
+eq "0004: power_wrap names the EC's line, NVDA9221:00 pin 20, once" \
+	$'+#define PWRAP_EC_GPIO_CONTROLLER\t"NVDA9221:00"|+#define PWRAP_EC_GPIO_PIN\t\t20' \
+	"$(patch_part drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c | grep -e NVDA9221 -e '[^0-9x]20$' | paste -sd'|' -)"
+eq "0004: ... and uses it by those names only" 0 \
+	"$(patch_part drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c | grep '^+[^+#]' | grep -c -e NVDA9221 -e '[^0-9x]20\>')"
 eq "0004: exports nothing" 0 "$(grep -c '^+EXPORT_SYMBOL' "$ECP")"
 eq "0004: power_wrap probe registers the ops, on N1x laptops" \
 	$'+\tpwrap_s2idle_init(priv, pwrap_is_n1x_laptop());' "$(patch_part drivers/soc/mediatek/power_wrap/power_wrap.c | grep '^+[^+]')"
@@ -48,9 +60,9 @@ eq "0004: power_wrap.h declares pwrap_s2idle_init, with a stub" 2 \
 	"$(patch_part drivers/soc/mediatek/power_wrap/inc/power_wrap.h | grep -c '^+.*void pwrap_s2idle_init(struct pwrap_driver_data \*priv')"
 eq "0004: interrupt.h declares clear_wake_irq_pending" 1 \
 	"$(patch_part include/linux/interrupt.h | grep -c '^+extern bool clear_wake_irq_pending(unsigned int irq);$')"
-eq "0004: acpi.h declares its ACPI and gpiolib functions, with stubs" "2 2 2" \
-	"$(for f in acpi_s2idle_set_wakeup acpi_gpio_s2idle_dispatch acpi_gpio_s2idle_rearm; do
-		patch_part include/linux/acpi.h | grep -c "^+.* $f(void\|^+.* $f(bool"; done | paste -sd' ' -)"
+eq "0004: acpi.h declares its ACPI and gpiolib functions, with stubs" "2 2 2 2" \
+	"$(for f in acpi_s2idle_set_wakeup acpi_gpio_s2idle_has_event acpi_gpio_s2idle_dispatch acpi_gpio_s2idle_rearm; do
+		patch_part include/linux/acpi.h | grep -c "^+.* $f(void\|^+.* $f(bool\|^+.* $f(const char \*controller,"; done | paste -sd' ' -)"
 eq "0004: acpi.h: the gpiolib functions need ACPI, GPIOLIB and PM_SLEEP" 1 \
 	"$(patch_part include/linux/acpi.h | grep -c '^+#if defined(CONFIG_ACPI) && defined(CONFIG_GPIOLIB) && defined(CONFIG_PM_SLEEP)$')"
 eq "0004: internal.h: acpi_s2idle_wakeup() outside sleep.c with CONFIG_SUSPEND" \
@@ -60,12 +72,12 @@ eq "0004: device_pm.c: the flag only without sleep.c" 1 \
 	"$(patch_part drivers/acpi/device_pm.c | grep -c '^+#if defined(CONFIG_SUSPEND) && !defined(CONFIG_ACPI_SYSTEM_POWER_STATES_SUPPORT)$')"
 
 # extract FILE LIST: the blocks of FILE (in the patched tree) whose first line starts with a line
-# of LIST, in the file's order. A line ending in ";" is a block of its own; anything else runs to
-# the first line starting with "}". Fails, naming it, if a line of LIST doesn't start exactly one
-# block.
+# of LIST, in the file's order. A line ending in ";" or a #define is a block of its own; anything
+# else runs to the first line starting with "}". Fails, naming it, if a line of LIST doesn't start
+# exactly one block.
 extract() {
 	awk 'NR == FNR { want[++n] = $0; next }
-		!open { for (i = 1; i <= n; i++) if (index($0, want[i]) == 1) { seen[i]++; open = $0 !~ /;$/; print; next } }
+		!open { for (i = 1; i <= n; i++) if (index($0, want[i]) == 1) { seen[i]++; open = $0 !~ /;$/ && $0 !~ /^#define /; print; next } }
 		open { print; if (/^}/) { open = 0; print "" } }
 		END { for (i = 1; i <= n; i++) if (seen[i] != 1) { print "extract: " seen[i] + 0 " of " want[i] > "/dev/stderr"; bad = 1 }
 			exit bad }' - "$ECS/tree/$1"
@@ -95,13 +107,22 @@ static irqreturn_t acpi_gpio_irq_handler(
 static irqreturn_t acpi_gpio_irq_handler_evt(
 static void acpi_gpiochip_request_irq(
 void acpi_gpiochip_free_interrupts(
-unsigned int acpi_gpio_s2idle_dispatch(
+static struct acpi_gpio_event *acpi_gpio_find_wake_event(
+static bool acpi_gpio_wake_irq_triggered(
+bool acpi_gpio_s2idle_has_event(
+bool acpi_gpio_s2idle_dispatch(
 void acpi_gpio_s2idle_rearm(
 EOF
 ec_extract drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c pwrap-funcs.h <<'EOF'
+#define PWRAP_EC_GPIO_CONTROLLER
+#define PWRAP_EC_GPIO_PIN
+static struct device *pwrap_s2idle_dev;
+static bool pwrap_s2idle_ec;
+static int pwrap_s2idle_begin(
 static int pwrap_s2idle_prepare(
 static bool pwrap_s2idle_wake(
 static void pwrap_s2idle_restore(
+static void pwrap_s2idle_end(
 static const struct platform_s2idle_ops pwrap_s2idle_ops = {
 void pwrap_s2idle_init(
 EOF

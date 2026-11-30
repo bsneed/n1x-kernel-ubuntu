@@ -89,12 +89,17 @@ static void races(void)
 	check("IRQ 72 after resume", "depth=0", irq_state(EC_IRQ));
 	check_clean();
 
-	/* clear_wake_irq_pending() on its own */
+	/* clear_wake_irq_pending() on its own; IRQ 10 is requested, not a wakeup source */
 	begin("clear_wake_irq_pending", LAPTOP);
+	request_threaded_irq(10, NULL, kbd_irq, IRQF_ONESHOT | IRQF_TRIGGER_FALLING, "other", &W);
 	checki("not suspended: false", 0, clear_wake_irq_pending(EC_IRQ));
-	checki("not a wakeup IRQ: false", 0, clear_wake_irq_pending(10));
 	checki("no such IRQ: false", 0, clear_wake_irq_pending(NR_IRQS));
 	suspend_device_irqs();
+	descs[10].istate |= IRQS_PENDING;
+	check("not a wakeup IRQ: suspended with a trigger", "suspended disabled masked pending depth=1",
+	      irq_state(10));
+	checki("not a wakeup IRQ: false", 0, clear_wake_irq_pending(10));
+	checki("... and its pending bit is left alone", IRQS_PENDING, descs[10].istate & IRQS_PENDING);
 	descs[EC_IRQ].istate |= IRQS_PENDING;
 	checki("armed, not triggered: false", 0, clear_wake_irq_pending(EC_IRQ));
 	checki("... and its pending bit is left alone", IRQS_PENDING, descs[EC_IRQ].istate & IRQS_PENDING);
@@ -110,5 +115,20 @@ static void races(void)
 	check("rearmed: nothing replayed", "armed depth=0", irq_state(EC_IRQ));
 	checki("rearmed: false", 0, clear_wake_irq_pending(EC_IRQ));
 	checki("the system wakeup is counted once", 1, W.abort_suspend);
+	check_clean();
+
+	/* check_irq_resend() keys on the trigger type, not on the flow handler */
+	begin("resume of a suspended IRQ with a trigger", LAPTOP);
+	request_threaded_irq(10, NULL, kbd_irq, IRQF_ONESHOT | IRQF_TRIGGER_FALLING, "edge", &W);
+	request_threaded_irq(11, NULL, kbd_irq, IRQF_ONESHOT | IRQF_TRIGGER_LOW, "level", &W);
+	suspend_device_irqs();
+	descs[10].istate |= IRQS_PENDING;
+	descs[11].istate |= IRQS_PENDING;
+	resume_irq(&descs[10]);
+	resume_irq(&descs[11]);
+	check("edge: replayed", "latched depth=0", irq_state(10));
+	check("level: dropped (the line, still active, triggers again)", "depth=0", irq_state(11));
+	run_irqs();
+	checki("edge: its handler ran", 1, descs[10].threads);
 	check_clean();
 }
