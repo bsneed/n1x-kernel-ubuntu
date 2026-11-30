@@ -30,11 +30,19 @@ Found while doing this, not in the review:
     as a wakeup: that interrupt is replayed later instead of being lost.
   - **Harness:** the case "two EC thermal events, the second read by the chained handler, then
     pin 0x5F" fails without the line (3 failures).
-  - **The coordinator's question (does it also lose events without pin 0x5F?): refuted.** The
-    next EC event is handled in suspend, and an edge during its `_EVT` passes
-    `irq_can_handle_actions()`, which clears the flag before the rearm resends it. The case "EC
-    thermal, thermal, lid opened, each edge read by the chained handler" resumes on the lid with
-    and without the line, so the fix is justified by the pin 0x5F case alone.
+  - **The coordinator's question (does it also lose events without pin 0x5F?): refuted.** (Wrong:
+    see the correction below.) The next EC event is handled in suspend, and an edge during its
+    `_EVT` passes `irq_can_handle_actions()`, which clears the flag before the rearm resends it.
+    The case "EC thermal, thermal, lid opened, each edge read by the chained handler" resumes on
+    the lid with and without the line, so the fix is justified by the pin 0x5F case alone.
+    - **Correction (2026-11-30, R2): this conclusion was wrong.** The harness delivered every due
+      IRQ, the resend tasklet included, before the next `->wake()`, and the kernel doesn't
+      guarantee that. If the keyboard wakes the system before `ksoftirqd` runs the rearm's resend,
+      `->wake()` resumes for it, the resend is taken as a wakeup during resume while the IRQ is
+      still armed, and without the line that EC event's `_EVT` never runs. No pin 0x5F is needed.
+      See R2-01 in [the re-review](2026-11-30-ec-s2idle-wake-rereview.md) and
+      [its resolution](2026-11-30-ec-s2idle-wake-rereview-resolutions.md). The text above is kept as
+      it was written.
   - **Commit:** cd1a09a.
 - **Departure from the brief: where "the EC line isn't found" is logged.** The brief asked for the
   log at probe or registration. It is logged at the first suspend (`->begin()`, `dev_info_once`),
