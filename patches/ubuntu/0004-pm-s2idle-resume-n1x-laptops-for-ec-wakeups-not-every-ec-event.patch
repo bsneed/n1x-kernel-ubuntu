@@ -1,0 +1,526 @@
+From 3954f77b0aa0201716a8062e622b381dadda9fac Mon Sep 17 00:00:00 2001
+From: Brandon Sneed <brandon@redf.net>
+Date: Mon, 30 Nov 2026 12:00:00 -0800
+Subject: [PATCH] PM: s2idle: on N1x laptops, resume for EC wakeups, not every
+ EC event
+
+n1x-kernel-ubuntu: not upstream. Written for this packaging
+(docs/ec-s2idle-wake.md).
+
+Why we carry it: on the ASUS ProArt P16 H7607BA (BIOS 305, kernel
+7.3.0-n1x7) every suspend-to-idle ends 4 to 5 seconds after it starts,
+on AC and on battery, lid open or closed, and logind suspends again
+about 27 s later, forever:
+
+  PM: Triggering wakeup from IRQ 72   (mt-eint 20, "ACPI:Event")
+
+IRQ 72 is the EC's event line: GpioInt (Edge, ActiveLow,
+ExclusiveAndWake) pin 20 in \_SB.GIO0._AEI, handled by _EVT. The AML
+of that wake is \_SB.GIO0._EVT(0x14) -> FFA0.ERST(), Sleep(100),
+FFA0.EWAK() -> \_SB.EC0.QEVT(0xFB) -> Notify(\_TZ.THZ0, 0x81): thermal
+housekeeping. The EC raises that line for every event; the firmware
+asks for a wake with Notify(PWRB, 0x02) (EWAK, when the EC reports a
+wake reason) or with the Notify on the lid (PNP0C0D) when it opens.
+Booting with gpiolib_acpi.ignore_wake=NVDA9221:00@20 keeps the laptop
+asleep (180 s, 177 s of it in DRIPS), but then opening the lid no
+longer wakes it.
+
+x86 has the same problem with its EC and solves it in
+drivers/acpi/sleep.c: its s2idle ->wake() callback handles the EC's
+events while still suspended and resumes only if that reported a
+wakeup (acpi_s2idle_wake()). arm64 has no ACPI system power states
+support: sleep.c isn't built, nothing sets s2idle ops, and
+s2idle_loop() resumes on any pending wakeup. Omarchy doesn't handle
+it either (omarchy issue #18755, the same symptom on BIOS 303).
+
+What this does:
+
+- kernel/irq: clear_wake_irq_pending(irq) forgets, under desc->lock,
+  the IRQS_PENDING of a wakeup interrupt that triggered while
+  suspended and has not been rearmed (one that rearm_wake_irq() would
+  rearm), and says whether it was one. No API does that. The trigger
+  of an edge interrupt is replayed by rearm_wake_irq() (__enable_irq()
+  -> check_irq_resend()), which wakes the system again at once, and by
+  resume. x86 doesn't need it: the SCI is level triggered, and
+  check_irq_resend() drops a level interrupt's pending bit.
+
+- gpiolib-acpi: the ACPI GPIO events whose IRQ is a wakeup source go
+  on a global list, which a mutex keeps consistent with
+  acpi_gpiochip_free_interrupts(). acpi_gpio_s2idle_dispatch() runs
+  the handler of each of them whose IRQ triggered while suspended
+  (the method and argument the threaded handler uses: _EVT(pin), _Exx
+  or _Lxx), and cancels the system wakeup that IRQ signalled.
+  acpi_gpio_s2idle_rearm() rearms the IRQs it handled. Nothing here
+  knows about NVDA9221 or pin 20.
+
+  The trigger is forgotten before the method runs. The line is masked
+  then (mt-eint's irq_disable masks it), as IRQF_ONESHOT masks it
+  while the threaded handler runs _EVT outside of suspend. An EC event
+  that comes while _EVT runs is latched, or seen by the chained
+  handler and marked pending; either way it is taken once the IRQ is
+  rearmed (a new wakeup, which ->wake() handles) or resumed. If
+  ->wake() resumes after handling an event, resume doesn't replay it,
+  so _EVT runs once per event.
+
+- ACPI: acpi_s2idle_set_wakeup(), for systems without
+  ACPI_SYSTEM_POWER_STATES_SUPPORT. sleep.c makes acpi_s2idle_wakeup()
+  true while in suspend-to-idle, so that acpi_pm_wakeup_event() (lid
+  opened, power button Notify(0x02), battery below its alarm) and
+  device wake notifications are system wakeups that
+  pm_wakeup_pending() sees. Without sleep.c it is a stub that returns
+  false, and they are only recorded. The platform's ->prepare() and
+  ->restore() set and clear it, as sleep.c does. Comparing the wakeup
+  event count before and after the method instead would also resume
+  on every battery update: power_supply_changed() holds a wakeup
+  source until its work, on a workqueue that isn't frozen, has run.
+
+- power_wrap (Omarchy's N1x platform driver): platform_s2idle_ops on
+  MT8901 (PLID 2) N1x laptops (NVDA0200 present) only; the GB10
+  desktops report the same platform id. ->wake() does what
+  acpi_s2idle_wake() does: no wakeup pending, sleep; no ACPI GPIO
+  event triggered, resume ("unrelated"); else handle the events, flush
+  the Notify handlers (acpi_os_wait_events_complete()), resume if a
+  wakeup is pending now (the lid, the power button, or another source
+  such as the keyboard), else clear the IRQ from the wakeup record,
+  rearm it and sleep again. power_wrap is built in and never unbound,
+  so the ops are never unregistered.
+
+pm_pr_dbg() names each decision (/sys/power/pm_debug_messages).
+
+Nothing changes on other machines: x86 has sleep.c's ops and doesn't
+build power_wrap; other arm64 ACPI systems and the GB10 desktops
+register no ops, and acpi_s2idle_wakeup() stays false there. On an N1x
+laptop booted with gpiolib_acpi.ignore_wake=NVDA9221:00@20 the EC IRQ
+is no wakeup source, so ->wake() resumes whenever a wakeup is
+pending, as before; drop that parameter with this kernel.
+
+Drop it when upstream (or Omarchy) handles ACPI GPIO events during
+suspend-to-idle on arm64 itself (then build.sh's patch -N fails on
+it), or when the N1x firmware stops raising the EC's wake-capable
+event for housekeeping.
+
+Signed-off-by: Brandon Sneed <brandon@redf.net>
+---
+ drivers/acpi/device_pm.c                      | 26 ++++++
+ drivers/acpi/internal.h                       |  4 +
+ drivers/gpio/gpiolib-acpi-core.c              | 88 ++++++++++++++++++-
+ drivers/soc/mediatek/power_wrap/Makefile      |  1 +
+ .../soc/mediatek/power_wrap/inc/power_wrap.h  |  6 ++
+ drivers/soc/mediatek/power_wrap/power_wrap.c  |  1 +
+ .../mediatek/power_wrap/power_wrap_s2idle.c   | 74 ++++++++++++++++
+ include/linux/acpi.h                          | 17 ++++
+ include/linux/interrupt.h                     |  3 +-
+ kernel/irq/pm.c                               | 27 ++++++
+ 10 files changed, 244 insertions(+), 3 deletions(-)
+ create mode 100644 drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c
+
+diff --git a/drivers/acpi/device_pm.c b/drivers/acpi/device_pm.c
+index aa55ecf..68ef5a7 100644
+--- a/drivers/acpi/device_pm.c
++++ b/drivers/acpi/device_pm.c
+@@ -520,6 +520,32 @@ u8 acpi_dev_power_state_for_wake(struct acpi_device *adev)
+ static DEFINE_MUTEX(acpi_pm_notifier_lock);
+ static DEFINE_MUTEX(acpi_pm_notifier_install_lock);
+ 
++#if defined(CONFIG_SUSPEND) && !defined(CONFIG_ACPI_SYSTEM_POWER_STATES_SUPPORT)
++static bool acpi_s2idle_wakeup_enabled;
++
++/**
++ * acpi_s2idle_set_wakeup - Let ACPI wakeup events end suspend-to-idle.
++ * @enable: Whether or not to.
++ *
++ * With ACPI system power states support, sleep.c makes the wakeup events
++ * that ACPI reports while the system is in suspend-to-idle (a lid opened, a
++ * power button Notify(0x02), a device wake notification) wake the system.
++ * Without it (arm64) they are recorded but do not wake it. A platform whose
++ * platform_s2idle_ops ->wake() callback runs ACPI event methods to decide
++ * whether to resume enables this in its ->prepare() callback and disables it
++ * in its ->restore() callback, so that it sees those events as x86 does.
++ */
++void acpi_s2idle_set_wakeup(bool enable)
++{
++	WRITE_ONCE(acpi_s2idle_wakeup_enabled, enable);
++}
++
++bool acpi_s2idle_wakeup(void)
++{
++	return READ_ONCE(acpi_s2idle_wakeup_enabled);
++}
++#endif
++
+ void acpi_pm_wakeup_event(struct device *dev)
+ {
+ 	pm_wakeup_dev_event(dev, 0, acpi_s2idle_wakeup());
+diff --git a/drivers/acpi/internal.h b/drivers/acpi/internal.h
+index 40f875b..3d37244 100644
+--- a/drivers/acpi/internal.h
++++ b/drivers/acpi/internal.h
+@@ -270,7 +270,11 @@ static inline bool acpi_ec_dispatch_gpe(void)
+ extern bool acpi_s2idle_wakeup(void);
+ extern int acpi_sleep_init(void);
+ #else
++#ifdef CONFIG_SUSPEND
++bool acpi_s2idle_wakeup(void);
++#else
+ static inline bool acpi_s2idle_wakeup(void) { return false; }
++#endif
+ static inline int acpi_sleep_init(void) { return -ENXIO; }
+ #endif
+ 
+diff --git a/drivers/gpio/gpiolib-acpi-core.c b/drivers/gpio/gpiolib-acpi-core.c
+index e74f1c5..e797633 100644
+--- a/drivers/gpio/gpiolib-acpi-core.c
++++ b/drivers/gpio/gpiolib-acpi-core.c
+@@ -15,6 +15,7 @@
+ #include <linux/irq.h>
+ #include <linux/mutex.h>
+ #include <linux/pinctrl/pinctrl.h>
++#include <linux/suspend.h>
+ 
+ #include <linux/gpio/consumer.h>
+ #include <linux/gpio/driver.h>
+@@ -35,6 +36,10 @@
+  * @irq_is_wake:  If the ACPI flags indicate the IRQ is a wakeup source
+  * @irq_requested:True if request_irq() has been done
+  * @desc:	  struct gpio_desc for the GPIO pin for this event
++ * @wake_node:	  list-entry of acpi_gpio_wake_events, while the IRQ is requested
++ *		  as a wakeup source
++ * @s2idle_handled: acpi_gpio_s2idle_dispatch() handled the event and the IRQ
++ *		  is to be rearmed by acpi_gpio_s2idle_rearm()
+  */
+ struct acpi_gpio_event {
+ 	struct list_head node;
+@@ -46,8 +51,17 @@ struct acpi_gpio_event {
+ 	bool irq_is_wake;
+ 	bool irq_requested;
+ 	struct gpio_desc *desc;
++	struct list_head wake_node;
++	bool s2idle_handled;
+ };
+ 
++/*
++ * The events of every controller whose IRQ is a wakeup source, for
++ * acpi_gpio_s2idle_dispatch() and acpi_gpio_s2idle_rearm().
++ */
++static LIST_HEAD(acpi_gpio_wake_events);
++static DEFINE_MUTEX(acpi_gpio_wake_events_lock);
++
+ struct acpi_gpio_connection {
+ 	struct list_head node;
+ 	unsigned int pin;
+@@ -224,8 +238,11 @@ static void acpi_gpiochip_request_irq(struct acpi_gpio_chip *acpi_gpio,
+ 		return;
+ 	}
+ 
+-	if (event->irq_is_wake)
++	if (event->irq_is_wake) {
+ 		enable_irq_wake(event->irq);
++		scoped_guard(mutex, &acpi_gpio_wake_events_lock)
++			list_add_tail(&event->wake_node, &acpi_gpio_wake_events);
++	}
+ 
+ 	event->irq_requested = true;
+ 
+@@ -538,8 +555,11 @@ void acpi_gpiochip_free_interrupts(struct gpio_chip *chip)
+ 
+ 	list_for_each_entry_safe_reverse(event, ep, &acpi_gpio->events, node) {
+ 		if (event->irq_requested) {
+-			if (event->irq_is_wake)
++			if (event->irq_is_wake) {
++				scoped_guard(mutex, &acpi_gpio_wake_events_lock)
++					list_del(&event->wake_node);
+ 				disable_irq_wake(event->irq);
++			}
+ 
+ 			free_irq(event->irq, event);
+ 		}
+@@ -552,6 +572,70 @@ void acpi_gpiochip_free_interrupts(struct gpio_chip *chip)
+ }
+ EXPORT_SYMBOL_GPL(acpi_gpiochip_free_interrupts);
+ 
++#ifdef CONFIG_PM_SLEEP
++/**
++ * acpi_gpio_s2idle_dispatch() - Handle the ACPI GPIO events that woke the system
++ *
++ * For a platform's s2idle ->wake() callback (struct platform_s2idle_ops), in
++ * process context. Runs the ACPI event method (_Exx, _Lxx or _EVT) of every
++ * ACPI GPIO event whose wakeup IRQ triggered while suspended, as the IRQ's
++ * threaded handler would have after resume, and cancels the system wakeup
++ * the IRQ signalled. The IRQ stays disabled until acpi_gpio_s2idle_rearm()
++ * or resume, and neither replays the trigger handled here; a trigger that
++ * arrives once the method has started is replayed by them.
++ *
++ * Returns:
++ * The number of events handled.
++ */
++unsigned int acpi_gpio_s2idle_dispatch(void)
++{
++	struct acpi_gpio_event *event;
++	unsigned int handled = 0;
++
++	guard(mutex)(&acpi_gpio_wake_events_lock);
++
++	list_for_each_entry(event, &acpi_gpio_wake_events, wake_node) {
++		/* Forget the trigger before the method can make another one. */
++		event->s2idle_handled = clear_wake_irq_pending(event->irq);
++		if (!event->s2idle_handled)
++			continue;
++
++		pm_system_cancel_wakeup();
++		pm_pr_dbg("Handling ACPI GPIO event IRQ %u (pin %u)\n",
++			  event->irq, event->pin);
++		event->handler(event->irq, event);
++		handled++;
++	}
++
++	return handled;
++}
++
++/**
++ * acpi_gpio_s2idle_rearm() - Make handled ACPI GPIO events wake the system again
++ *
++ * Rearms for wakeup the IRQs of the events that acpi_gpio_s2idle_dispatch()
++ * handled, for a platform's s2idle ->wake() callback that found no reason to
++ * resume after it.
++ */
++void acpi_gpio_s2idle_rearm(void)
++{
++	struct acpi_gpio_event *event;
++
++	guard(mutex)(&acpi_gpio_wake_events_lock);
++
++	list_for_each_entry(event, &acpi_gpio_wake_events, wake_node) {
++		if (!event->s2idle_handled)
++			continue;
++
++		event->s2idle_handled = false;
++		pm_pr_dbg("Rearming ACPI GPIO event IRQ %u for wakeup\n",
++			  event->irq);
++		pm_wakeup_clear(event->irq);
++		rearm_wake_irq(event->irq);
++	}
++}
++#endif /* CONFIG_PM_SLEEP */
++
+ void __init acpi_gpio_process_deferred_list(struct list_head *list)
+ {
+ 	struct acpi_gpio_chip *acpi_gpio, *tmp;
+diff --git a/drivers/soc/mediatek/power_wrap/Makefile b/drivers/soc/mediatek/power_wrap/Makefile
+index 9a4c0f6..d2f10df 100644
+--- a/drivers/soc/mediatek/power_wrap/Makefile
++++ b/drivers/soc/mediatek/power_wrap/Makefile
+@@ -6,6 +6,7 @@ power_wrap_drv-y += power_wrap.o
+ power_wrap_drv-y += power_wrap_sysfs.o
+ power_wrap_drv-y += acpiutil.o
+ power_wrap_drv-$(CONFIG_SUSPEND) += power_wrap_lps0.o
++power_wrap_drv-$(CONFIG_SUSPEND) += power_wrap_s2idle.o
+ 
+ ccflags-y += -Wall
+ ccflags-y += -I$(src)/inc
+diff --git a/drivers/soc/mediatek/power_wrap/inc/power_wrap.h b/drivers/soc/mediatek/power_wrap/inc/power_wrap.h
+index b8afddf..6c652bf 100644
+--- a/drivers/soc/mediatek/power_wrap/inc/power_wrap.h
++++ b/drivers/soc/mediatek/power_wrap/inc/power_wrap.h
+@@ -109,11 +109,17 @@ struct pwrap_driver_data {
+ #ifdef CONFIG_SUSPEND
+ extern const struct dev_pm_ops pwrap_lps0_pm_ops;
+ int pwrap_lps0_init(struct pwrap_driver_data *priv);
++void pwrap_s2idle_init(struct pwrap_driver_data *priv, bool n1x_laptop);
+ #else
+ static inline int pwrap_lps0_init(struct pwrap_driver_data *priv)
+ {
+ 	return 0;
+ }
++
++static inline void pwrap_s2idle_init(struct pwrap_driver_data *priv,
++				     bool n1x_laptop)
++{
++}
+ #endif
+ 
+ /* Create the sysfs debug/test nodes (non-fatal; group is devm-managed) */
+diff --git a/drivers/soc/mediatek/power_wrap/power_wrap.c b/drivers/soc/mediatek/power_wrap/power_wrap.c
+index 4ed7ea7..cc67269 100644
+--- a/drivers/soc/mediatek/power_wrap/power_wrap.c
++++ b/drivers/soc/mediatek/power_wrap/power_wrap.c
+@@ -1025,6 +1025,7 @@ static int mtk_pwrap_probe(struct platform_device *pdev)
+ 		dev_warn(dev, "failed to initialize sleep notifications: %d\n", ret);
+ 
+ 	pwrap_default_s2idle(priv);
++	pwrap_s2idle_init(priv, pwrap_is_n1x_laptop());
+ 
+ 	return 0;
+ }
+diff --git a/drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c b/drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c
+new file mode 100644
+index 0000000..15d2cf7
+--- /dev/null
++++ b/drivers/soc/mediatek/power_wrap/power_wrap_s2idle.c
+@@ -0,0 +1,74 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Suspend-to-idle that resumes the N1x laptops for wakeups only, not for
++ * every event of their EC.
++ *
++ * The EC signals each of its events on a GPIO, an ACPI GpioInt event of the
++ * GPIO controller (handled by _EVT) whose IRQ is a wakeup source. Thermal
++ * and battery housekeeping are such events too, so every one of them would
++ * end suspend-to-idle. The firmware asks for a wake by a Notify(0x02) on the
++ * power button, or a Notify on the lid when it opens, from the event's
++ * method. Like drivers/acpi/sleep.c does with the SCI on x86, run the method
++ * while still suspended and resume only if that reported a wakeup.
++ */
++
++#include <linux/acpi.h>
++#include <linux/suspend.h>
++
++#include "power_wrap.h"
++
++static int pwrap_s2idle_prepare(void)
++{
++	acpi_s2idle_set_wakeup(true);
++	return 0;
++}
++
++static bool pwrap_s2idle_wake(void)
++{
++	if (!pm_wakeup_pending())
++		return false;
++
++	if (!acpi_gpio_s2idle_dispatch()) {
++		pm_pr_dbg("Wakeup unrelated to ACPI GPIO events\n");
++		return true;
++	}
++
++	/* The lid and power button report their wakeups from Notify handlers. */
++	acpi_os_wait_events_complete();
++
++	if (pm_wakeup_pending()) {
++		pm_pr_dbg("Wakeup after ACPI GPIO events\n");
++		return true;
++	}
++
++	acpi_gpio_s2idle_rearm();
++	return false;
++}
++
++static void pwrap_s2idle_restore(void)
++{
++	/* Let Notify handlers still running report their wakeups as such. */
++	acpi_os_wait_events_complete();
++	acpi_s2idle_set_wakeup(false);
++}
++
++static const struct platform_s2idle_ops pwrap_s2idle_ops = {
++	.prepare = pwrap_s2idle_prepare,
++	.wake = pwrap_s2idle_wake,
++	.restore = pwrap_s2idle_restore,
++};
++
++void pwrap_s2idle_init(struct pwrap_driver_data *priv, bool n1x_laptop)
++{
++	/*
++	 * Only the N1x laptops' EC works this way; the GB10 desktops report
++	 * the same platform id. The driver is never unbound (it suppresses
++	 * its bind attributes and has no remove callback), so the ops are
++	 * never unregistered.
++	 */
++	if (priv->plid != PWRAP_PLID_MT8901 || !n1x_laptop)
++		return;
++
++	s2idle_set_ops(&pwrap_s2idle_ops);
++	dev_info(priv->dev, "suspend-to-idle resumes for wakeups only, not for every EC event\n");
++}
+diff --git a/include/linux/acpi.h b/include/linux/acpi.h
+index a1eedca..0f8dae1 100644
+--- a/include/linux/acpi.h
++++ b/include/linux/acpi.h
+@@ -1226,6 +1226,11 @@ static inline void acpi_unregister_lps0_dev(struct acpi_s2idle_dev_ops *arg)
+ {
+ }
+ #endif /* CONFIG_SUSPEND && CONFIG_X86 */
++#if defined(CONFIG_SUSPEND) && !defined(CONFIG_ACPI_SYSTEM_POWER_STATES_SUPPORT)
++void acpi_s2idle_set_wakeup(bool enable);
++#else
++static inline void acpi_s2idle_set_wakeup(bool enable) { }
++#endif
+ void arch_reserve_mem_area(acpi_physical_address addr, size_t size);
+ #else
+ #define acpi_os_set_prepare_sleep(func, pm1a_ctrl, pm1b_ctrl) do { } while (0)
+@@ -1385,6 +1390,18 @@ static inline int acpi_dev_gpio_irq_get(struct acpi_device *adev, int index)
+ 	return acpi_dev_gpio_irq_wake_get_by(adev, NULL, index, NULL);
+ }
+ 
++#if defined(CONFIG_ACPI) && defined(CONFIG_GPIOLIB) && defined(CONFIG_PM_SLEEP)
++unsigned int acpi_gpio_s2idle_dispatch(void);
++void acpi_gpio_s2idle_rearm(void);
++#else
++static inline unsigned int acpi_gpio_s2idle_dispatch(void)
++{
++	return 0;
++}
++
++static inline void acpi_gpio_s2idle_rearm(void) { }
++#endif
++
+ /* Device properties */
+ 
+ #ifdef CONFIG_ACPI
+diff --git a/include/linux/interrupt.h b/include/linux/interrupt.h
+index 3bf969a..d12ebdc 100644
+--- a/include/linux/interrupt.h
++++ b/include/linux/interrupt.h
+@@ -251,10 +251,11 @@ extern void teardown_percpu_nmi(unsigned int irq);
+ 
+ extern int irq_inject_interrupt(unsigned int irq);
+ 
+-/* The following three functions are for the core kernel use only. */
++/* The following four functions are for the core kernel use only. */
+ extern void suspend_device_irqs(void);
+ extern void resume_device_irqs(void);
+ extern void rearm_wake_irq(unsigned int irq);
++extern bool clear_wake_irq_pending(unsigned int irq);
+ 
+ /**
+  * struct irq_affinity_notify - context for notification of IRQ affinity changes
+diff --git a/kernel/irq/pm.c b/kernel/irq/pm.c
+index 99ff654..8810896 100644
+--- a/kernel/irq/pm.c
++++ b/kernel/irq/pm.c
+@@ -209,6 +209,33 @@ void rearm_wake_irq(unsigned int irq)
+ 	}
+ }
+ 
++/**
++ * clear_wake_irq_pending - forget the trigger of a wakeup interrupt line
++ * @irq: Interrupt to check
++ *
++ * A wakeup interrupt that triggers while the system is suspended is
++ * disabled and marked pending, so that rearm_wake_irq() or the resume of
++ * interrupts replays it. A platform that handles the event behind it while
++ * still in suspend-to-idle calls this before handling it: the trigger it
++ * handles is not replayed then, while one that arrives after this call is.
++ *
++ * Return: true if @irq triggered a wakeup and has not been rearmed since
++ * (it is one that rearm_wake_irq() would rearm), false otherwise.
++ */
++bool clear_wake_irq_pending(unsigned int irq)
++{
++	scoped_irqdesc_get_and_lock(irq, IRQ_GET_DESC_CHECK_GLOBAL) {
++		struct irq_desc *desc = scoped_irqdesc;
++
++		if (!(desc->istate & IRQS_SUSPENDED) || !irqd_is_wakeup_set(&desc->irq_data))
++			return false;
++
++		desc->istate &= ~IRQS_PENDING;
++		return true;
++	}
++	return false;
++}
++
+ /**
+  * irq_pm_syscore_resume - enable interrupt lines early
+  * @data: syscore context
+-- 
+2.50.1
+
