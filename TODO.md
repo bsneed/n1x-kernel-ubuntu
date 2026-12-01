@@ -71,11 +71,39 @@ limitation into the README.
   register 0xE0 over FF-A and registers an "ASUS ProArt P16 Lid Switch" when ACPI's lid is broken
   (BIOS .303 reportedly fixes the AML). Sent to Leon as LeonMarzollDev/proart-p16-linux#6; installed
   on rtx24 via DKMS for all kernels. Opening the lid wakes it.
-- [ ] **s2idle wakes on its own with the lid closed.** Every wake, lid-open included, comes in on
-  IRQ 72 (`mt-eint` GPIO 20, "ACPI:Event", the EC event line); logind re-suspends after its 30 s
-  holdoff. Seen 2 times in 4 runs, both on AC (charger events suspected), none on battery. Same as
-  omarchy issue #18755 on BIOS .303; omarchy-pkgs#1958 works on coordinated s2idle. Costs battery,
-  not safety.
+- [ ] **s2idle wakes on its own.** Every wake, lid-open included, comes in on IRQ 72 (`mt-eint`
+  GPIO 20, "ACPI:Event", the EC event line); logind re-suspends after its 30 s holdoff. On BIOS
+  305 (2026-11-30) every s2idle ended 4-5 s in, on AC and battery, lid open or closed: the AML
+  trace is `_EVT(0x14)` -> `QEVT(0xFB)` -> `Notify(\_TZ.THZ0, 0x81)`, thermal housekeeping. Same
+  as omarchy issue #18755 on BIOS .303. `gpiolib_acpi.ignore_wake=NVDA9221:00@20` held s2idle
+  (180 s) but stopped the lid from waking it.
+  `patches/ubuntu/0004` (7.3.0-n1x8) runs the EC's event while still suspended and resumes only
+  for a wakeup, as x86 does ([docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md)). Still to do:
+  - on rtx24 without `ignore_wake`, in stages, each after the one before held (the doc's "To
+    check on the laptop"), with `/sys/power/pm_debug_messages=1` and a persistent journal for
+    the long ones: s2idle for minutes, lid open and closed, AC and battery, resuming on the lid,
+    the keyboard and the power button; then lid-open after 15-30 minutes asleep with several
+    handled events (`Rearming ...` lines); then a few hours; then overnight on battery;
+  - rollback if it doesn't wake: boot the 7.3.0-n1x7 entry, or add
+    `gpiolib_acpi.ignore_wake=NVDA9221:00@20`, with which 0004's s2idle ops do nothing;
+  - not known: 0004 runs the EC's `_EVT` between power_wrap's LPS0 entry and exit on every
+    housekeeping event, which no earlier kernel did on this firmware; an EC call that wedges in
+    `->wake()` would need a forced power-off;
+  - not from 0004, open: on 2026-12-01 a P16 on BIOS 305 running the unpatched 7.3.0-n1x7 with
+    `ignore_wake` didn't wake from a ~14.5 h s2idle (keys ignored; a short power-button press
+    cold-booted it; the next boot logged a firmware BERT record with a MediaTek vendor section,
+    and the NVIDIA GPU's GSP firmware failed to start until one more reboot). Cause unknown;
+    whether 0004's servicing of EC events during the sleep changes it is for the overnight run;
+  - remove `ignore_wake` from rtx24's command line once that holds;
+  - before sending 0004 upstream: `acpi_gpio_wake_irq_triggered()` reads a wake IRQ that
+    `suspend_device_irqs()` never arms (nested-thread, e.g. an I2C GPIO expander) as fired for
+    the whole suspend, so every EC event would resume (fails safe; not on the P16). Ask the IRQ
+    core instead (`IRQS_SUSPENDED` and wakeup set, under `desc->lock`) and add a harness case;
+  - on BIOS 305: does `\_SB.GIO0._AEI` still declare pin 0x5F (the NVMe device check, BIOS
+    300), is it requested (`NVDA9221:00` line 95 in `/sys/kernel/debug/gpio`), and does it fire;
+  - report it upstream (linux-acpi, linux-gpio, the IRQ core) and to Omarchy, where it would be
+    a generic arm64 ACPI s2idle `->wake()` rather than power_wrap's; the IRQ core's
+    `IRQS_REPLAY` fix in `irq_pm_handle_wakeup()` stands on its own.
 - [ ] **SD reader warning on resume:** `Trying to free already-free IRQ 322` (mmc0, `sdhci-pci`, via
   pciehp on resume). Predates proart_battery 1.9; the reader comes back. Kernel side.
 - [ ] **Internal keyboard and touchpad dead after some boots since touchpad firmware

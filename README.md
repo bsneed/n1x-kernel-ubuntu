@@ -25,7 +25,7 @@ tested. Everything was validated on BIOS 300; recheck after a BIOS update.
 
 | Piece | What it is |
 |---|---|
-| `linux-image-7.3.0-n1x7`, `linux-headers-7.3.0-n1x7` | kernel.org 7.3 + Omarchy's 579 kernel patches in the recipe's order + `patches/ubuntu/` (one 7.3.2 stable fix, one i2c-hid probe retry and one i2c-mt65xx change for the P16), on Ubuntu's `linux-nvidia` 7.0.0-1026 config + `config/n1x.config`, built with the kernel's `make bindeb-pkg`. It installs next to Ubuntu's kernels. |
+| `linux-image-7.3.0-n1x8`, `linux-headers-7.3.0-n1x8` | kernel.org 7.3 + Omarchy's 579 kernel patches in the recipe's order + `patches/ubuntu/` (one 7.3.2 stable fix, one i2c-hid probe retry and one i2c-mt65xx change for the P16, and a suspend-to-idle wakeup filter for N1x laptops), on Ubuntu's `linux-nvidia` 7.0.0-1026 config + `config/n1x.config`, built with the kernel's `make bindeb-pkg`. It installs next to Ubuntu's kernels. |
 | `nvidia-n1x-dkms-620-open` | NVIDIA's open GPU kernel modules 620.73.04, built from the full source tree through DKMS, with Omarchy's seven N1x patches rebased onto 620 and one suspend fix (`patches/nvidia/`). It stands in for Ubuntu's `nvidia-dkms-620-open`, whose modules link NVIDIA's prebuilt `nv-kernel.o_binary` and `nv-modeset-kernel.o_binary`. Seven of the eight patches change that code, so they can't go in through Ubuntu's package. |
 | NVIDIA user space | Ubuntu's `nvidia-*-620` packages, 620.73.04 (validated with `620.73.04-0ubuntu0.26.04.1`, from `resolute-proposed`): the same set that proart-p16-linux's `install/02-nvidia.sh` installs for 615. |
 
@@ -72,6 +72,9 @@ Ubuntu user space.
   ([docs/i2c-mt65xx-windows-parity.md](docs/i2c-mt65xx-windows-parity.md)).
   0002 (ours, not upstream) is the net under it: i2c-hid retries a probe that still fails
   ([docs/i2c-hid-probe-retry.md](docs/i2c-hid-probe-retry.md)).
+  0004 (ours, not upstream) keeps an N1x laptop in s2idle through its EC's housekeeping events
+  and resumes it only for a wakeup the firmware asks for, such as opening the lid, as x86's
+  ACPI code does ([docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md)).
   Ubuntu-specific needs are config-only (`config/n1x.config`).
 - **`patches/nvidia/`**: Omarchy's `nvidia-open-dkms` 0003–0009 (written for 615.78.08),
   rebased onto 620.73.04. None of them are in 620. 0003, 0004, 0006 and 0008 apply as they
@@ -183,8 +186,8 @@ On the laptop, with the packages in `out/` (copied there, or built there):
 
 ```sh
 sudo bash scripts/install.sh
-sudo reboot                      # boots 7.3.0-n1x7 once
-bash scripts/check.sh            # kernel, USB4, NVIDIA, P16 keyboard and touchpad
+sudo reboot                      # boots 7.3.0-n1x8 once
+bash scripts/check.sh            # kernel, USB4, NVIDIA, P16 keyboard, touchpad and suspend
 sudo bash scripts/install.sh --default   # after a good boot: make it GRUB's default
 ```
 
@@ -221,7 +224,11 @@ Billboard devices.
   hotplug path (`irq/…-pciehp`) held a lock long enough to stall NetworkManager and tailscaled
   for two minutes. Plug the dock in before logging in, and keep it on one port. Details are in
   [TODO.md](TODO.md).
-- In s2idle only the internal keyboard and the power button wake the P16. None of these do:
+- Since 7.3.0-n1x8 the P16 stays in s2idle until the internal keyboard, the power button or
+  opening the lid wakes it; before, every event of its EC woke it within seconds
+  ([docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md), not yet run on the P16). Drop
+  `gpiolib_acpi.ignore_wake=NVDA9221:00@20` if you added it: it keeps the lid from waking the
+  laptop, and `scripts/check.sh` warns about it. None of these wake it:
   RTC alarms (rtc0; rtc1 returns EIO), Wake-on-LAN through the dock, USB devices on the dock,
   and Wi-Fi WoWLAN. The likely cause is BIOS 300's ACPI tables: the PCIe root ports (`RP0`)
   have `_S0W` 0x04 but no `_PRW`, so nothing behind them can signal a wake
