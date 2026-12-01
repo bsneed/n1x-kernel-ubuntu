@@ -160,7 +160,9 @@ the table-load work. On the N1x laptops:
   adapters, the battery), is blocked from `dpm_prepare()` to `dpm_complete()`.
 - One window remains, shared with x86 since it began to hold the lock: a probe still running when
   `->begin()` takes it could queue `acpi_scan_clear_dep_fn()` before `dpm_prepare()` waits for
-  async work.
+  async work. That work then waits for the lock, and `dpm_prepare()` -> `wait_for_device_probe()`
+  -> `async_synchronize_full()` waits for the work, for ever: a suspend started during boot
+  enumeration could hang, and the laptop looks as if it went to sleep and never wakes.
 
 ## Which machines
 

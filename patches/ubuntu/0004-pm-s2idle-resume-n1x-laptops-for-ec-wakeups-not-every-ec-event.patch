@@ -156,7 +156,10 @@ What this does:
   Notify handlers only queue hotplug work, and probing is blocked from
   dpm_prepare() to dpm_complete(). A probe still running when
   ->begin() takes the lock could queue acpi_scan_clear_dep_fn() before
-  dpm_prepare() waits for async work; x86 has had that window since it
+  dpm_prepare() waits for async work: that work then waits for the
+  lock, and dpm_prepare() -> wait_for_device_probe() ->
+  async_synchronize_full() waits for it forever, so a suspend started
+  during boot enumeration could hang. x86 has had that window since it
   began to hold the lock.
 
 pm_pr_dbg() names each decision (/sys/power/pm_debug_messages).
