@@ -256,6 +256,14 @@ kept, ...) each fail it.
   log carried a firmware BERT record with a MediaTek vendor section, and the NVIDIA GPU's GSP
   firmware failed to start until one more reboot. The cause is unknown. Whether servicing EC
   events during the sleep (0004) changes it is one of the things the overnight run is for.
+- `acpi_gpio_wake_irq_triggered()` reads a wake IRQ as fired when its wakeup is set and it is no
+  longer armed. `suspend_device_irqs()` never arms nested-thread IRQs (GPIO controllers on
+  sleeping buses, such as I2C expanders), so if any ACPI GPIO wake event sits on such a
+  controller, it reads as fired for the whole suspend and every EC event resumes, as before 0004.
+  That fails safe, and the P16 can't hit it: BIOS 300 declares one `_AEI`, `GIO0`'s, on
+  `mt-eint` (MMIO).
+  Before sending this upstream, ask the IRQ core instead (`IRQS_SUSPENDED` and wakeup set, under
+  `desc->lock`, as `clear_wake_irq_pending()` does) and add a harness case.
 - Whether BIOS 305 still declares pin 0x5F, what triggers it and how often.
 - An EC event during the last steps of the suspend itself, before `s2idle_loop()`, aborts the
   suspend as before 0004 (as on x86).

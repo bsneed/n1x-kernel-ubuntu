@@ -93,9 +93,15 @@ What this does:
   state (set, no longer armed: irq_pm_handle_wakeup() disarmed it); an
   event that triggers after that read signals a wakeup of its own,
   which nothing cancels, so ->wake() resumes after the EC's method.
-  Handling one event per wakeup also keeps the cancels within what the
-  PM core records: at most two wakeup IRQs, so a third source that
-  triggers with two ACPI GPIO events would not be seen.
+  suspend_device_irqs() never arms a nested-thread IRQ (a GPIO
+  controller on a sleeping bus, such as an I2C expander), so a wake
+  event on one reads as triggered for the whole suspend, and every EC
+  event resumes. That fails safe, and the P16 has no such event; an
+  upstream version should ask the IRQ core instead (IRQS_SUSPENDED and
+  wakeup set, under desc->lock). Handling one event per wakeup also
+  keeps the cancels within what the PM core records: at most two
+  wakeup IRQs, so a third source that triggers with two ACPI GPIO
+  events would not be seen.
 
   The trigger is forgotten before the method runs. The line is masked
   then (mt-eint's irq_disable masks it), as IRQF_ONESHOT masks it

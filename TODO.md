@@ -95,6 +95,10 @@ limitation into the README.
     and the NVIDIA GPU's GSP firmware failed to start until one more reboot). Cause unknown;
     whether 0004's servicing of EC events during the sleep changes it is for the overnight run;
   - remove `ignore_wake` from rtx24's command line once that holds;
+  - before sending 0004 upstream: `acpi_gpio_wake_irq_triggered()` reads a wake IRQ that
+    `suspend_device_irqs()` never arms (nested-thread, e.g. an I2C GPIO expander) as fired for
+    the whole suspend, so every EC event would resume (fails safe; not on the P16). Ask the IRQ
+    core instead (`IRQS_SUSPENDED` and wakeup set, under `desc->lock`) and add a harness case;
   - on BIOS 305: does `\_SB.GIO0._AEI` still declare pin 0x5F (the NVMe device check, BIOS
     300), is it requested (`NVDA9221:00` line 95 in `/sys/kernel/debug/gpio`), and does it fire;
   - report it upstream (linux-acpi, linux-gpio, the IRQ core) and to Omarchy, where it would be
