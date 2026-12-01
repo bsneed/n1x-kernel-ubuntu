@@ -199,11 +199,26 @@ Opening the lid ends with `Wakeup after an EC event`; the keyboard or the power 
 wakeup` before that. At boot `mtk_pwrap` logs "suspend-to-idle sleeps through the events of the EC
 on NVDA9221:00 pin 20" when it registers the ops.
 
-To check on the laptop (n1x8, without `ignore_wake`): suspend with the lid open and closed, on AC
-and on battery, for several minutes. It must stay asleep (`Rearming ...` lines, no resume) and
-resume on opening the lid, the keyboard and the power button. Whether pin 0x5F is requested shows
-in `/sys/kernel/debug/gpio` (`NVDA9221:00` line 95) or as a second "ACPI:Event" in
-`/proc/interrupts`.
+To check on the laptop (n1x8, without `ignore_wake`), in stages, each only after the one before
+held. Run the long ones with `/sys/power/pm_debug_messages` on and a persistent journal
+(`Storage=persistent` in `journald.conf`), so a resume that never comes leaves the last decision
+on disk for `journalctl -k -b -1`:
+
+1. Suspend with the lid open and closed, on AC and on battery, for several minutes. It must stay
+   asleep (`Rearming ...` lines, no resume) and resume on opening the lid, the keyboard and the
+   power button.
+2. Suspend with the lid closed for 15-30 minutes, then open the lid. The log must show several
+   handled EC events (`Rearming ...` lines) before `Wakeup after an EC event`.
+3. The same for a few hours.
+4. Overnight on battery, lid closed. Note the battery drop and how many EC events were handled.
+
+Whether pin 0x5F is requested shows in `/sys/kernel/debug/gpio` (`NVDA9221:00` line 95) or as a
+second "ACPI:Event" in `/proc/interrupts`.
+
+**Rollback**, if it doesn't wake or misbehaves: boot the 7.3.0-n1x7 entry, or add
+`gpiolib_acpi.ignore_wake=NVDA9221:00@20` to the n1x8 command line. With that parameter the EC's
+line is no wake event and 0004's suspend-to-idle ops do nothing: suspend behaves as on n1x7 with
+the same parameter (the lid doesn't wake it).
 
 ## Tests
 
@@ -226,6 +241,21 @@ kept, ...) each fail it.
 
 - On the P16 itself: whether the EC's line is quiet while `_EVT` runs or comes back at once, how
   often the EC sends housekeeping events while asleep, and what that costs in battery.
+- 0004 runs the EC's `_EVT` (`FFA0.ERST()`, `Sleep(100)`, `FFA0.EWAK()` and the query's `Notify`
+  handlers) between `power_wrap`'s LPS0 entry (`suspend_noirq`) and exit (`resume_noirq`), on
+  every housekeeping event: possibly dozens of times in a long sleep. No earlier kernel did that
+  on this firmware; before 0004 `_EVT` ran only after LPS0 exit, and with `ignore_wake` not during
+  the sleep at all. x86 does the same with its EC. Whether the firmware keeps the lid wake armed
+  through it is what the staged check above is for. If an EC (FF-A) call wedges inside `->wake()`,
+  the suspending task never leaves `s2idle_loop()`, and the lid and power button report through
+  that same EC: only a forced power-off recovers. The FF-A EC driver bounds its retries (10 ms),
+  but not a call stuck in the secure world.
+- Seen on 2026-12-01, not caused by 0004: a P16 on BIOS 305 running the unpatched 7.3.0-n1x7 with
+  `gpiolib_acpi.ignore_wake=NVDA9221:00@20` didn't wake from a ~14.5 h suspend-to-idle. Key
+  presses were ignored; a short press of the power button cold-booted it. The next boot's kernel
+  log carried a firmware BERT record with a MediaTek vendor section, and the NVIDIA GPU's GSP
+  firmware failed to start until one more reboot. The cause is unknown. Whether servicing EC
+  events during the sleep (0004) changes it is one of the things the overnight run is for.
 - Whether BIOS 305 still declares pin 0x5F, what triggers it and how often.
 - An EC event during the last steps of the suspend itself, before `s2idle_loop()`, aborts the
   suspend as before 0004 (as on x86).
