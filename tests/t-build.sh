@@ -128,6 +128,14 @@ eq "prepare: says there is none" 1 "$(pkgbuild_prepare_sha256 "$T/prep" 2>&1 | g
 printf 'pkgver=7.3.6\nprepare() {\n  :\n  }\n' >"$T/prep/PKGBUILD"
 fails "prepare: never closed at column 0" pkgbuild_prepare_sha256 "$T/prep"
 fails "prepare: no PKGBUILD" pkgbuild_prepare_sha256 "$T/no-recipe"
+# The other ways bash takes a function definition: "function prepare() {", and "prepare ()" with
+# "{" on the next line. Each is hashed from its first line to its "}".
+printf 'pkgver=7.3.6\nfunction prepare() {\n  echo a\n}\nbuild() {\n  :\n}\n' >"$T/prep/PKGBUILD"
+eq "prepare: function prepare() {" "$(printf 'function prepare() {\n  echo a\n}\n' | sha256_of -)" \
+	"$(pkgbuild_prepare_sha256 "$T/prep")"
+printf 'pkgver=7.3.6\nprepare ()\n{\n  echo a\n}\nbuild() {\n  :\n}\n' >"$T/prep/PKGBUILD"
+eq "prepare: prepare () with { on the next line" "$(printf 'prepare ()\n{\n  echo a\n}\n' | sha256_of -)" \
+	"$(pkgbuild_prepare_sha256 "$T/prep")"
 # Shaped like the pinned recipe's prepare(): braces, a quoted awk program and a { ...; } group,
 # all indented, an echo to stderr, $(<file). The cut is the whole function, so it is accepted.
 cat >"$T/prep/PKGBUILD" <<'PKG'
