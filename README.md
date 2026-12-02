@@ -1,6 +1,6 @@
 # n1x-kernel-ubuntu
 
-Omarchy's NVIDIA N1x kernel (`linux-omarchy-aarch64` 7.3) and NVIDIA 620 with Omarchy's N1x
+Omarchy's NVIDIA N1x kernel (`linux-omarchy-aarch64` 7.3.6) and NVIDIA 620 with Omarchy's N1x
 display fixes, packaged as Ubuntu 26.04 arm64 `.deb`s. It gives N1x laptops on Ubuntu working
 USB4/Thunderbolt docks (displays, USB 3, Ethernet) and the rest of Omarchy's N1x work: s2idle
 that actually sleeps, keyboard wake, SSPM and power_wrap fixes, audio and UCSI fixes.
@@ -19,13 +19,16 @@ USB4 (DisplayPort, USB 3, 10GbE), s2idle, NVIDIA 620 and the proart-p16-linux se
 a WARN for SoundWire probe-deferral messages (`mtk_sdw_mc … -517`). Not everything works yet:
 the dock's monitor runs at 60 Hz at most, and replugging a dock loses its display (see
 [Known issues](#known-issues)); see [Supported hardware](#supported-hardware) for what was not
-tested. Everything was validated on BIOS 300; recheck after a BIOS update.
+tested. Everything was validated on BIOS 300; recheck after a BIOS update. That was on
+7.3.0-n1x1 (kernel.org 7.3); 7.3.6-n1x9, on 7.3.6 and Omarchy's 7.3.6-24, is built but not
+yet booted on any machine ([TODO.md](TODO.md)). The P16 has run BIOS H7607BA.305 since
+2026-11-30; this validation is not recorded as repeated on it.
 
 ## What's in it
 
 | Piece | What it is |
 |---|---|
-| `linux-image-7.3.0-n1x7`, `linux-headers-7.3.0-n1x7` | kernel.org 7.3 + Omarchy's 579 kernel patches in the recipe's order + `patches/ubuntu/` (one 7.3.2 stable fix, one i2c-hid probe retry and one i2c-mt65xx change for the P16), on Ubuntu's `linux-nvidia` 7.0.0-1026 config + `config/n1x.config`, built with the kernel's `make bindeb-pkg`. It installs next to Ubuntu's kernels. |
+| `linux-image-7.3.6-n1x9`, `linux-headers-7.3.6-n1x9` | kernel.org 7.3.6 + Omarchy's 666 kernel patches in the recipe's order + `patches/ubuntu/` (an i2c-hid probe retry and an i2c-mt65xx change for the P16), on Ubuntu's `linux-nvidia` 7.0.0-1026 config + `config/n1x.config`, built with the kernel's `make bindeb-pkg`. It installs next to Ubuntu's kernels. |
 | `nvidia-n1x-dkms-620-open` | NVIDIA's open GPU kernel modules 620.73.04, built from the full source tree through DKMS, with Omarchy's seven N1x patches rebased onto 620 and one suspend fix (`patches/nvidia/`). It stands in for Ubuntu's `nvidia-dkms-620-open`, whose modules link NVIDIA's prebuilt `nv-kernel.o_binary` and `nv-modeset-kernel.o_binary`. Seven of the eight patches change that code, so they can't go in through Ubuntu's package. |
 | NVIDIA user space | Ubuntu's `nvidia-*-620` packages, 620.73.04 (validated with `620.73.04-0ubuntu0.26.04.1`, from `resolute-proposed`): the same set that proart-p16-linux's `install/02-nvidia.sh` installs for 615. |
 
@@ -49,23 +52,43 @@ Spark's GB10 (2E12), which seems to be a GB20B too and may be what NVIDIA meant 
 draft report for NVIDIA, and when to drop the patch. `install.sh` refuses to run on a machine
 without one of those three GPUs.
 
-615 (what Omarchy ships) isn't used here. Ubuntu's 615 user space is 615.71.09, whose kernel
-modules don't build on 7.3 (the `dmem_cgroup` API changed). 615.78.08, which does, has no
-Ubuntu user space.
+615 isn't used here. Ubuntu's 615 user space is 615.71.09, whose kernel modules don't build on
+7.3 (the `dmem_cgroup` API changed). 615.78.08, which does, has no Ubuntu user space. Omarchy
+moved to 620.73.04 too, in 7.3.6, with its own GB20B suspend patch (`nvidia-0010`), which
+exempts every GB20B where ours exempts only the three N1x laptop IDs. Its own rebase of
+0003–0009 onto 620 differs from ours in one line, in 0005 (see [Patches](#patches)).
 
 ### Patches
 
 - **Omarchy kernel patches** (`OMARCHY_COMMIT` in `sources`, `pkgbuilds/linux-omarchy-aarch64`
-  at pkgrel 75). These are all of the recipe's `*.patch` sources except the `nvidia-*` ones,
+  7.3.6-24). These are all of the recipe's `*.patch` sources except the `nvidia-*` ones,
   applied in its `source=()` order with `patch -Np1 --fuzz=0`, as its `prepare()` does (plus
   `--batch`, so a patch never stops for a question). The build reads the order from the pinned
-  PKGBUILD itself. Omarchy's
+  PKGBUILD itself, and stops if the recipe's `prepare()` no longer hashes to
+  `OMARCHY_PREPARE_SHA256` in `sources`. To move the pin, set `OMARCHY_COMMIT`, read the new
+  `prepare()`, and any function it calls, against `scripts/build.sh`, and only then update that
+  hash: it covers `prepare()` alone, not the functions it calls. Its `prepare()`
+  also checks where one Surface hunk (2140) landed; the pinned inputs give the same tree here,
+  where it passes, so `build.sh` doesn't repeat it. Omarchy's
   [README](https://github.com/omacom/omarchy-pkgs/blob/master/pkgbuilds/linux-omarchy-aarch64/README.md)
   explains each patch. The N1x USB4 work is 1070–1089, 1105 and 1112; the ProArt P16 gets
-  1012, 1106, 1107 and 1108.
+  1012, 1106, 1107, 1108 and 1119. 1119 shuts the NVMe drive down for s2idle on the P16 and the
+  Surface Laptop Ultra. It answers a wider change: since 7.3.6 ("PM: suspend: Do not call
+  suspend_ops->begin()/end() for s2idle") s2idle no longer runs PSCI's `begin()`, so
+  `pm_suspend_via_firmware()` is now false during s2idle on the N1x, as on every arm64 PSCI
+  machine whose firmware has SYSTEM_SUSPEND, and each driver that asks takes its "firmware not
+  involved" path. NVMe is the known symptom. 1119's commit message reports it, measured on a
+  ProArt P16 by its owner (omarchy-pkgs#4271) and on a Surface Laptop Ultra: with the drive
+  left in a host-managed power state, the SoC's power manager wakes it every 0.5 s for the
+  whole sleep and the laptop draws 11–14 W asleep instead of under 2 W. In the 7.3.6 tree the
+  other drivers that ask are for hardware the P16 doesn't have (AHCI, e1000e, Intel's
+  integrated Thunderbolt and USB4 hosts, Ice Lake and later, cr50 TPMs, the ChromeOS EC, x86
+  platform drivers), though an AHCI or e1000e controller behind a USB4 dock would take the new
+  path too. That comes from reading the code. None of this has been seen or tested on our P16
+  with 7.3.6-n1x9.
 - **`patches/ubuntu/`**: deltas this packaging needs on top of Omarchy, applied after its
-  patches the same way. 0001 is the 7.3.2 stable fix for an MT7925 Wi-Fi reset panic that hangs
-  the P16 (upstream c182bfe944eb, CVE-2026-99560); it goes once the base is 7.3.2 or newer.
+  patches the same way. 0001, the 7.3.2 stable fix for an MT7925 Wi-Fi reset panic that hung
+  the P16, is gone: 7.3.6 has it ([docs/mt7925-reset-panic.md](docs/mt7925-reset-panic.md)).
   0003 (ours, not upstream) makes i2c-mt65xx drive the P16's I2C controllers the way the
   vendor's Windows driver does and keeps reads off the SoC's I2C DMA, which on some boots
   hangs transfers and leaves the keyboard and touchpad dead
@@ -76,6 +99,13 @@ Ubuntu user space.
 - **`patches/nvidia/`**: Omarchy's `nvidia-open-dkms` 0003–0009 (written for 615.78.08),
   rebased onto 620.73.04. None of them are in 620. 0003, 0004, 0006 and 0008 apply as they
   are. 0005, 0007 and 0009 needed context-only changes, which a note in each patch describes.
+  Omarchy rebased the same seven onto 620 itself in 7.3.6 (`nvidia-0003`–`0009` at the pinned
+  commit). Applied to two copies of 620.73.04, the two sets give the same tree but for one line:
+  Omarchy's 0005 sets `bRetrainAfterUnplug = true` in `notifyLongPulseInternal()`'s plug path,
+  right after the OUI handshake, so every plug marks the link for retraining; ours sets it in
+  `notifyLongPulseUnplug()`, so every unplug does. Ours is deliberate: 615's original sets it in
+  the unplug code (just before `getActiveLinkConfig()` and `cancelHdcpCallbacks()`), which 620
+  moved into `notifyLongPulseUnplug()`. Don't sync our 0005 to Omarchy's.
   0010 is this repository's: it lets the N1x GPU go through system suspend on 620 (see
   [Why NVIDIA 620](#why-nvidia-620)). They are applied with `--forward --fuzz=0`, so a patch
   that a new NVIDIA release already contains fails the build instead of being reverted
@@ -183,7 +213,7 @@ On the laptop, with the packages in `out/` (copied there, or built there):
 
 ```sh
 sudo bash scripts/install.sh
-sudo reboot                      # boots 7.3.0-n1x7 once
+sudo reboot                      # boots 7.3.6-n1x9 once
 bash scripts/check.sh            # kernel, USB4, NVIDIA, P16 keyboard and touchpad
 sudo bash scripts/install.sh --default   # after a good boot: make it GRUB's default
 ```
@@ -231,8 +261,7 @@ Billboard devices.
   do. Once Ubuntu moves 620 on to a newer upstream version and drops 620.73.04, `install.sh`
   stops before changing anything, and this repository has to move to that version. The apt pin
   holds the installed user space at the module version.
-- The kernel is kernel.org 7.3, as Omarchy's recipe pins it, without the 7.3.x stable fixes
-  except the MT7925 reset fix in `patches/ubuntu/`.
+- The kernel is kernel.org 7.3.6, as Omarchy's recipe pins it, without later 7.3.x stable fixes.
 - On some boots the SoC's I2C DMA hangs transfers to the P16's keyboard, touchpad, touchscreen
   and hotkey device (it is not the devices; Windows never shows it). This kernel keeps reads
   off that DMA and retries a probe that still fails for up to 5 minutes
@@ -278,6 +307,11 @@ install, and purges the N1x kernel packages ([details](docs/install.md#what---re
 Ubuntu kernels get our NVIDIA modules through DKMS. The NVIDIA user space stays at 620.73.04,
 so newer NVIDIA releases, security releases among them, wait until this repository moves to
 them ([details](docs/install.md#updates)).
+
+A new release of this kernel installs as above. Installing it puts GRUB's default back on the
+Ubuntu kernel recorded at the first install, not on the n1x kernel you made the default, so the
+new one boots once with Ubuntu's as the fallback. After a good boot of it, make it the default
+again with `sudo bash scripts/install.sh --default`.
 
 ## Tests
 

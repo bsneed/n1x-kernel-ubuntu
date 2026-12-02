@@ -52,8 +52,9 @@ Every other chip on 620's list keeps 620's behaviour: GB20C, and every other GB2
 (DGX Spark) included, whatever NVIDIA's reason for listing it. This is the only place the flag
 is set (`dynamic-power.c`); it is read only by `nv_suspend_devices()` and `nvidia_suspend()`.
 The rest of the suspend path is unchanged from 615. That 615 suspends and resumes on these
-laptops rests on Omarchy, which ships 615.78.08 with this 7.3 recipe and its N1x s2idle work; it
-was not tested here (Ubuntu's 615.71.09 modules don't build on 7.3; see the README).
+laptops rests on Omarchy, which shipped 615.78.08 with its 7.3 recipe and its N1x s2idle work; it
+was not tested here (Ubuntu's 615.71.09 modules don't build on 7.3; see the README). Omarchy's
+7.3.6 recipe moved to 620.73.04 with its own `nvidia-0010`, which exempts every GB20B.
 
 ## Evidence
 
@@ -97,7 +98,8 @@ is an error). When that happens:
 > (`g_gpu_nvoc.c`), so `nv->is_pm_unsupported` is set and `nv_suspend_devices()` returns
 > `NV_ERR_NOT_SUPPORTED`. In 615.78.08 the corresponding property
 > (`PDB_PROP_GPU_POWER_MANAGEMENT_UNSUPPORTED`) did not include GB20B, and s2idle works on these
-> laptops (as shipped by Omarchy, 615.78.08 on 7.3).
+> laptops (as Omarchy shipped them on 7.3, with 615.78.08; its 7.3.6 recipe moved to 620.73.04
+> with a patch that exempts every GB20B).
 >
 > With `is_pm_unsupported` cleared for these three device IDs, s2idle suspend and resume work
 > on 620.73.04 too: 4/4 cycles on one ProArt P16, no Xid or GSP errors, and displays and USB4

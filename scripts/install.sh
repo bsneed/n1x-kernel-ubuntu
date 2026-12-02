@@ -18,9 +18,13 @@
 # n1x4 wrote (/etc/dracut.conf.d/50-i2c-hid-early.conf); patches/ubuntu/0002 replaces it.
 # Every apt transaction is simulated first; the install stops before changing anything if apt
 # can't do it or would remove something else.
-# GRUB's default stays the kernel you run now; the new kernel boots once on the next reboot
-# (GRUB_DEFAULT=saved, which this sets if needed). After a good boot, --default makes it the
-# default, and a later run keeps it.
+# GRUB's default stays the kernel recorded at the first install (the one you ran then, normally
+# Ubuntu's linux-nvidia, or the newest linux-nvidia once apt has removed it;
+# /var/lib/n1x-kernel-ubuntu/previous-kernel); the new kernel boots once on the
+# next reboot (GRUB_DEFAULT=saved, which this sets if needed). After a good boot, --default
+# makes it the default, and a later run for the same release keeps it. Installing a new
+# release (an upgrade) puts the default back on that recorded kernel, not on the n1x kernel
+# --default chose before: boot the new one, then run --default again.
 # Remove: sudo bash scripts/install.sh --remove   (back to the NVIDIA packages, GRUB_DEFAULT,
 #         GRUB default and kernel command line from before the install, kernel packages purged)
 # Run with: sudo bash scripts/install.sh [--debs DIR] | --default | --remove

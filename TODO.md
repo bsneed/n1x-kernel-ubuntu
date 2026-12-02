@@ -52,11 +52,41 @@ limitation into the README.
 
 ## Kernel
 
-- [ ] **Move the base to 7.3.2 or newer and drop `patches/ubuntu/0001`** (the MT7925 reset-panic
-  fix, upstream c182bfe944eb, in 7.3.2). Omarchy's recipe pins kernel.org 7.3; either wait for
-  it to move, or take the 7.3.x tarball ourselves (build.sh checks that the recipe's tarball is
-  `sources`' one, so that is a build.sh change). With 0001 still there, the build fails on it as
-  already applied, which is the reminder.
+- [x] **Move the base to 7.3.2 or newer and drop `patches/ubuntu/0001`** (2026-12-02, 7.3.6-n1x9).
+  Omarchy's recipe moved to kernel.org 7.3.6 (7.3.6-24); 0001 is in it and is gone
+  ([docs/mt7925-reset-panic.md](docs/mt7925-reset-panic.md#dropped-at-736-n1x9)).
+- [ ] **Test 7.3.6-n1x9 on rtx24** (built on spark1, not installed): keyboard and touchpad over
+  boots (0002 rebased, 0003 unchanged), Wi-Fi, USB4 dock, NVIDIA 620 DKMS, s2idle. The s2idle
+  run should show each PCIe device that was runtime-suspended before it coming back after it:
+  the USB4 dock's tunnelled devices (10GbE, its USB), Wi-Fi, the NVIDIA GPU and the SD reader.
+  7.3.6 has "PM: suspend: Do not call suspend_ops->begin()/end() for s2idle", so PSCI's
+  `begin()` no longer runs for s2idle and `pm_suspend_via_firmware()` is false during it, for
+  every driver. Read in the built 7.3.6 tree, not seen on hardware: the PCI and ACPI resume
+  paths read `pm_resume_via_firmware()` and `pm_suspend_no_platform()`, which s2idle on the N1x
+  leaves as 7.3 did (never set and always set), so the devices above should behave as on n1x7;
+  of the drivers that read the flag that changed, only NVMe's is for hardware the P16 has. After
+  the change an NVMe drive is no longer shut down for s2idle on PSCI systems. 1119's commit
+  message reports, from a P16's owner (omarchy-pkgs#4271) and a Surface Laptop Ultra, that the
+  SoC then leaves its deepest state every 0.5 s and draws 11–14 W asleep instead of under 2 W;
+  not seen on rtx24. Omarchy's 1119 shuts the drive down again on machines whose DMI
+  `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. rtx24 matches: read
+  on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family` `ProArt P16`,
+  `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung PM9C1a
+  (144d:a80d). Still to check on n1x9: that s2idle shuts the drive down with no `nvme.quirks=`,
+  and the power it draws asleep, as a figure of its own. There is none to compare it with:
+  7.3.0-n1x7 drew about 6 W in lid-closed s2idle in late November 2026, but on BIOS
+  H7607BA.300, which hid the deeper idle states; BIOS 305 exposes them, and no clean long
+  sleep-power figure for n1x7 on 305 is recorded here. n1x9 doesn't carry PR #5's
+  `patches/ubuntu/0004`, so on BIOS 305 every s2idle ends 4-5 s in unless
+  `gpiolib_acpi.ignore_wake=NVDA9221:00@20` is on the kernel command line: run this test with
+  it, and wake the laptop with a key or the power button, since with it opening the lid doesn't.
+- [ ] Omarchy's `nvidia-0010` (7.3.6-24) exempts every GB20B from 620's power-management
+  block; ours exempts only 10de:2e03/2e06/2e13. Keep ours narrow unless NVIDIA says GB10
+  (2E12) suspends too; mention theirs in the NVIDIA report.
+- [ ] Decide whether to tell Omarchy that its 620 rebase of `nvidia-0005` (7.3.6-24) sets
+  `bRetrainAfterUnplug = true` in `notifyLongPulseInternal()`'s plug path, after the OUI
+  handshake, where its 615 original set it in the unplug code, which 620 moved into
+  `notifyLongPulseUnplug()` (ours is there; README, Patches). Not filed.
 
 ## Power and suspend
 
@@ -96,7 +126,8 @@ limitation into the README.
   On rtx24: n1x6, with only the short transfers off DMA, still hung about 15 long reads in 5
   minutes of a bad boot and left the keyboard dead; on that same boot the n1x7 driver ran 120
   long reads clean. n1x7's first boot and first suspend and resume were clean. Still to do:
-  - watch n1x7 over days of boots and lid closes; one clean boot proves little here;
+  - watch n1x7 and later (n1x9 has 0003 unchanged) over days of boots and lid closes; one
+    clean boot proves little here;
   - transfers that send more than 16 bytes still use DMA: see whether the FIFO can be fed
     during a write, and drop DMA altogether;
   - i2c-hid should reset a device after a failed read (a keyboard whose read was cut off
@@ -112,10 +143,10 @@ limitation into the README.
   - after a give-up of 0002 the device stays bound, so recovering it by hand takes unbind then
     bind (a plain bind gets -EBUSY); releasing the driver from the retry work would deadlock
     against remove.
-- [ ] **BIOS update** once ASUS publishes something newer than H7607BA.300 for this model (none
-  as of 2026-11-21). The BIOS-300 baseline (ACPI dump and both `check.sh` outputs) is in
-  `/home/bsneed/work/bios-300-baseline/` on rtx24 and spark1. Diff the new tables for `_PRW`, then
-  rerun the regression and wake tests.
+- [ ] **BIOS update.** rtx24 has run H7607BA.305 since 2026-11-30. The README's validation was
+  on 300 and is not recorded as repeated on 305. The BIOS-300 baseline (ACPI dump and both
+  `check.sh` outputs) is in `/home/bsneed/work/bios-300-baseline/` on rtx24 and spark1. Diff
+  305's tables for `_PRW`, then rerun the regression and wake tests.
 - [ ] **Long-sleep audio test.** Suspend for 30+ minutes and check the mic, headphone jack and
   tweeters. If they die, try proart-p16-linux's `optional/sleep-audio.sh`.
 - [ ] **Re-verify s2idle with patch 0010 revision 2** (`NVIDIA_N1X_REVISION=2`, scoped to

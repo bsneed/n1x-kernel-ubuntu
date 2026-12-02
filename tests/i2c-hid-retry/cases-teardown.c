@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * n1x-kernel-ubuntu - harness.c's scenarios of remove, shutdown and system sleep (suspend and
- * resume, freeze and restore) in each state of the retry, and of wakeup. Included by harness.c.
+ * resume, freeze and restore) in each state of the retry, of panel followers, and of wakeup.
+ * Included by harness.c.
  */
 
 enum { S_NONE, S_PENDING, S_UP, S_GAVE_UP };
@@ -61,6 +62,29 @@ static void shutdowns(void)
 		      "suspend=0/0 resume=0 set_power=0 tail=0 restore=0", calls());
 		checki("no retry runs after it", 0, run_all());
 	}
+}
+
+/* A panel follower on the P16 gets no retry: remove and shutdown unfollow the panel, as 7.3.6 does */
+static void followers(void)
+{
+	begin("remove of a panel follower");
+	W.follower = true;
+	checki("probe works", 0, probe());
+	do_remove();
+	check("everything released once, never powered",
+	      "state=NONE irq=free req=1 free=1 add=0 destroy=1 up=0 down=0 wake=on work=idle bufs=1/1 bad=", snap());
+	checki("unfollowed once", 1, W.follower_removes);
+	check("no stock suspend", "suspend=0/0 resume=0 set_power=0 tail=0 restore=0", calls());
+
+	begin("shutdown of a panel follower");
+	W.follower = true;
+	checki("probe works", 0, probe());
+	do_shutdown();
+	check("the IRQ freed, never powered",
+	      "state=NONE irq=free req=1 free=1 add=0 destroy=0 up=0 down=0 wake=on work=idle bufs=1/0 bad=", snap());
+	checki("unfollowed once", 1, W.follower_removes);
+	check("no SET_POWER, shutdown_tail as stock", "suspend=0/0 resume=0 set_power=0 tail=1 restore=0", calls());
+	checki("no retry runs after it", 0, run_all());
 }
 
 static void system_sleep(void)
@@ -143,6 +167,7 @@ static void cases_teardown(void)
 {
 	removes();
 	shutdowns();
+	followers();
 	system_sleep();
 	wakeups();
 }

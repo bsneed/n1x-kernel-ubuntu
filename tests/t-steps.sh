@@ -50,6 +50,14 @@ eq "keep fallback: GRUB_DEFAULT=saved stays as it is" "GRUB_DEFAULT=saved" "$(ca
 printf 'saved_entry=%s\n' "$(id_of 7.0.0-1026-nvidia)" >"$T/steps-env"
 eq "keep fallback: a re-run points at the old kernel again" \
 	"0|update-grub|grub-set-default $(id_of 7.0.0-1026-nvidia)" "$(steps grub_keep_fallback 7.0.0-1026-nvidia)"
+# An upgrade after --default (n1x7 the default, installing n1x9): the default goes back to the
+# recorded Ubuntu kernel, not to n1x7, until --default is run on n1x9. Safe by design: the new
+# kernel's one-time boot falls back to a kernel that isn't ours.
+mkcfg 7.3.6-n1x9 7.3.0-n1x7 7.0.0-1026-nvidia >"$GRUB_CFG"
+printf 'saved_entry=%s\n' "$(id_of 7.3.0-n1x7)" >"$T/steps-env"
+eq "keep fallback: an upgrade puts the recorded Ubuntu kernel back as the default, not n1x7" \
+	"0|update-grub|grub-set-default $(id_of 7.0.0-1026-nvidia)" "$(RELEASE=7.3.6-n1x9 steps grub_keep_fallback 7.0.0-1026-nvidia)"
+eq "keep fallback: after the upgrade the Ubuntu kernel is saved_entry" "$(id_of 7.0.0-1026-nvidia)" "$(grub_saved_entry)"
 # Failures stop before the packages change, and say why.
 eq "keep fallback: an old kernel without an entry stops" "1|update-grub" "$(steps grub_keep_fallback 7.0.0-1020-nvidia)"
 eq "keep fallback: names the missing entry" "ERROR: no GRUB entry for 7.0.0-1020-nvidia in $GRUB_CFG" "$(cat "$T/steps-err")"

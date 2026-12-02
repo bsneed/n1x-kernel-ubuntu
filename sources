@@ -3,14 +3,20 @@
 # Every download is checked against the SHA-256 here before it is used.
 
 # kernel.org release that Omarchy's recipe builds (pkgver in its PKGBUILD).
-KERNEL_VERSION=7.3
-KERNEL_URL=https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.tar.xz
-KERNEL_SHA256=87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953
+KERNEL_VERSION=7.3.6
+KERNEL_URL=https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.6.tar.xz
+KERNEL_SHA256=8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723
 
-# omacom/omarchy-pkgs: linux-omarchy-aarch64 7.3-75 (patches, in its source order).
+# omacom/omarchy-pkgs: linux-omarchy-aarch64 7.3.6-24 (patches, in its source order), master
+# on 2026-12-02.
 OMARCHY_REPO=https://github.com/omacom/omarchy-pkgs.git
-OMARCHY_COMMIT=1204948279749a6827aba7dd4071f4c1c843f412
+OMARCHY_COMMIT=65a48c661844d827b6271978ac0f7833035aca06
 OMARCHY_RECIPE=pkgbuilds/linux-omarchy-aarch64
+# SHA-256 of the recipe's prepare() function, "prepare() {" to its closing "}" at column 0.
+# build.sh does what that prepare() does (pkgbuild_info, scripts/lib-build.sh) and refuses a
+# recipe whose prepare() hashes differently. Update it only after reading the new prepare()
+# against build.sh. The hash doesn't cover functions prepare() calls: read those too.
+OMARCHY_PREPARE_SHA256=9ec261aba75d7c2903d4418b373ce316b737e1baab8bb0368f6530817085e7fa
 
 # Base config: /boot/config-7.0.0-1026-nvidia from Ubuntu's linux-nvidia 7.0.0-1026.27,
 # taken from the headers package (usr/src/linux-headers-7.0.0-1026-nvidia/.config).
@@ -26,7 +32,10 @@ BASE_CONFIG_FILE_SHA256=d93993d453eeb5aad943d7181b3bbc3b3f078088405c04a3a6511e84
 # 5: patches/ubuntu/0002 (i2c-hid retries a failed probe on the ProArt P16).
 # 6: patches/ubuntu/0003 (i2c-mt65xx drives the MT8901 like the Windows driver does).
 # 7: 0003 reads any length through the FIFO, not only up to 16 bytes.
-N1X_REVISION=7
+# 8: patches/ubuntu/0004 (s2idle on N1x laptops resumes for EC wakeups, not every EC event).
+#    That is PR #5, which 9 does not have.
+# 9: kernel.org 7.3.6 and Omarchy 7.3.6-24; 0001 dropped (7.3.6 has it), 0002 rebased.
+N1X_REVISION=9
 
 # NVIDIA open kernel modules, built by our DKMS package with patches/nvidia.
 # Ubuntu's NVIDIA user space (nvidia-*-620) must be this upstream version; install.sh pins it.
@@ -44,4 +53,6 @@ NVIDIA_UBUNTU_VERSION=620.73.04-0ubuntu0.26.04.1
 # 6: no module change, rebuilt for N1X_REVISION 5.
 # 7: no module change, rebuilt for N1X_REVISION 6.
 # 8: no module change, rebuilt for N1X_REVISION 7.
-NVIDIA_N1X_REVISION=8
+# 9: no module change, rebuilt for N1X_REVISION 8.
+# 10: no module change, rebuilt for N1X_REVISION 9.
+NVIDIA_N1X_REVISION=10

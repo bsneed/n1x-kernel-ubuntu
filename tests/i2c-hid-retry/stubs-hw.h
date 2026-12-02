@@ -119,7 +119,7 @@ struct hid_device {
 };
 static bool fake_core_rejects(const u8 *rdesc, unsigned int rsize); /* driver.h */
 static inline struct hid_device *hid_allocate_device(void) { return calloc(1, sizeof(struct hid_device)); }
-/* 7.3's: keep a copy of the report descriptor for hid_add_device() (its only caller is parse) */
+/* 7.3.6's: keep a copy of the report descriptor for hid_add_device() (its only caller is parse) */
 static inline int hid_parse_report(struct hid_device *hid, const u8 *start, unsigned int size)
 {
 	if (hid->dev_rdesc)
@@ -130,7 +130,7 @@ static inline int hid_parse_report(struct hid_device *hid, const u8 *start, unsi
 	return 0;
 }
 /*
- * 7.3's hid_add_device(): W.add stands for what fails before or in the ll driver's parse (hid_ignore()'s
+ * 7.3.6's hid_add_device(): W.add stands for what fails before or in the ll driver's parse (hid_ignore()'s
  * -ENODEV, or the power-up, reset or report descriptor read timing out); then the real parse runs. Then
  * device_add(), in which a driver (hid-generic) binds and parses the descriptor with hid_open_report():
  * if that rejects it, the driver's probe fails, which device_add() doesn't return.
