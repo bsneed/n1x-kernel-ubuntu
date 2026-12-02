@@ -56,10 +56,17 @@ limitation into the README.
   Omarchy's recipe moved to kernel.org 7.3.6 (7.3.6-24); 0001 is in it and is gone
   ([docs/mt7925-reset-panic.md](docs/mt7925-reset-panic.md#dropped-at-736-n1x9)).
 - [ ] **Test 7.3.6-n1x9 on rtx24** (built on spark1, not installed): keyboard and touchpad over
-  boots (0002 rebased, 0003 unchanged), Wi-Fi, USB4 dock, NVIDIA 620 DKMS, s2idle. 7.3.6 has
-  "PM: suspend: Do not call suspend_ops->begin()/end() for s2idle", after which an NVMe drive
-  is no longer shut down for s2idle on PSCI systems and the N1x leaves its deepest state every
-  0.5 s (11–14 W asleep). Omarchy's 1119 shuts it down again on machines whose DMI
+  boots (0002 rebased, 0003 unchanged), Wi-Fi, USB4 dock, NVIDIA 620 DKMS, s2idle. The s2idle
+  run should show each PCIe device that was runtime-suspended before it coming back after it:
+  the USB4 dock's tunnelled devices (10GbE, its USB), Wi-Fi, the NVIDIA GPU and the SD reader.
+  7.3.6 has "PM: suspend: Do not call suspend_ops->begin()/end() for s2idle", so PSCI's
+  `begin()` no longer runs for s2idle and `pm_suspend_via_firmware()` is false during it, for
+  every driver. Read in the built 7.3.6 tree, not seen on hardware: the PCI and ACPI resume
+  paths read `pm_resume_via_firmware()` and `pm_suspend_no_platform()`, which s2idle on the N1x
+  leaves as 7.3 did (never set and always set), so the devices above should behave as on n1x7;
+  of the drivers that read the flag that changed, only NVMe's is for hardware the P16 has. After
+  the change an NVMe drive is no longer shut down for s2idle on PSCI systems and the N1x leaves
+  its deepest state every 0.5 s (11–14 W asleep). Omarchy's 1119 shuts it down again on machines whose DMI
   `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. rtx24 matches:
   read on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family` `ProArt P16`,
   `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung PM9C1a
