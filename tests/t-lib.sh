@@ -13,10 +13,12 @@ fails "base rejects X.Y.Z.W" kernel_base_version 7.3.1.2
 fails "base rejects empty" kernel_base_version ""
 eq "release" 7.3.0-n1x1 "$(kernel_release 7.3 1)"
 eq "release two digits" 7.3.5-n1x12 "$(kernel_release 7.3.5 12)"
+eq "release of a stable kernel" 7.3.6-n1x9 "$(kernel_release 7.3.6 9)"
 fails "release rejects revision 0" kernel_release 7.3 0
 fails "release rejects revision 01" kernel_release 7.3 01
 fails "release rejects revision x" kernel_release 7.3 x
 eq "is ours" 0 "$(is_n1x_release 7.3.0-n1x1; echo $?)"
+eq "a stable kernel is ours" 0 "$(is_n1x_release 7.3.6-n1x10; echo $?)"
 eq "1026 is not ours" 1 "$(is_n1x_release 7.0.0-1026-nvidia; echo $?)"
 eq "suffix is not ours" 1 "$(is_n1x_release 7.3.0-n1x1-foo; echo $?)"
 eq "generic is not ours" 1 "$(is_n1x_release 7.0.0-44-generic; echo $?)"
