@@ -13,28 +13,31 @@
 # so such a patch would otherwise be skipped without a word. It refuses one in another
 # architecture's array too, which makepkg ignores on aarch64, rather than tell them apart.
 pkgbuild_info() {
+	# Every name below shares a shell with the sourced PKGBUILD, so it carries a prefix no
+	# recipe uses: a recipe's own "list=(...)" would otherwise break the nameref, and a
+	# readonly or integer "list", "var", "src" or "i" would refuse or mangle our assignments.
 	(cd "$1" && CARCH=aarch64 bash -c '
 		set -e
 		source ./PKGBUILD >/dev/null
-		for var in $(compgen -A arrayvar source_); do
-			declare -n list=$var
-			for src in "${list[@]}"; do
-				src=${src%%::*} src=${src##*/} src=${src%.zst}
-				if [[ $src == *.patch ]]; then
-					printf "the recipe has a patch in %s (%s), and build.sh applies only the patches in source=(). makepkg adds source_aarch64 to source=() before prepare(); it ignores the other architectures\x27 arrays on aarch64, but build.sh refuses a patch in any of them. Read the recipe and, if makepkg applies the patch, make build.sh apply it in makepkg order first\n" "$var" "$src" >&2
+		for __n1x_var in $(compgen -A arrayvar source_); do
+			declare -n __n1x_list=$__n1x_var
+			for __n1x_src in "${__n1x_list[@]}"; do
+				__n1x_src=${__n1x_src%%::*} __n1x_src=${__n1x_src##*/} __n1x_src=${__n1x_src%.zst}
+				if [[ $__n1x_src == *.patch ]]; then
+					printf "the recipe has a patch in %s (%s), and build.sh applies only the patches in source=(). makepkg adds source_aarch64 to source=() before prepare(); it ignores the other architectures\x27 arrays on aarch64, but build.sh refuses a patch in any of them. Read the recipe and, if makepkg applies the patch, make build.sh apply it in makepkg order first\n" "$__n1x_var" "$__n1x_src" >&2
 					exit 1
 				fi
 			done
-			unset -n list
+			unset -n __n1x_list
 		done
 		printf "pkgver %s\nrcpatch %s\n" "$pkgver" "${_rcpatch:-}"
-		for i in "${!source[@]}"; do
-			src=${source[i]%%::*} src=${src##*/}
-			[[ $src == "${_srcname:-linux-$pkgver}".tar.* && $src != *.sign ]] && printf "tarball %s %s\n" "$src" "${sha256sums[i]:-}"
+		for __n1x_i in "${!source[@]}"; do
+			__n1x_src=${source[__n1x_i]%%::*} __n1x_src=${__n1x_src##*/}
+			[[ $__n1x_src == "${_srcname:-linux-$pkgver}".tar.* && $__n1x_src != *.sign ]] && printf "tarball %s %s\n" "$__n1x_src" "${sha256sums[__n1x_i]:-}"
 		done
-		for src in "${source[@]}"; do
-			src=${src%%::*} src=${src##*/} src=${src%.zst}
-			[[ $src == *.patch && $src != nvidia-* ]] && printf "patch %s\n" "$src"
+		for __n1x_src in "${source[@]}"; do
+			__n1x_src=${__n1x_src%%::*} __n1x_src=${__n1x_src##*/} __n1x_src=${__n1x_src%.zst}
+			[[ $__n1x_src == *.patch && $__n1x_src != nvidia-* ]] && printf "patch %s\n" "$__n1x_src"
 		done
 		true')
 }
@@ -62,14 +65,16 @@ pkgbuild_prepare_sha256() {
 # prepare_cut_is_whole RECIPEDIR BODY: whether BODY, evaluated alone, defines the same prepare()
 # as sourcing the recipe's PKGBUILD (in a subshell, as pkgbuild_info does) leaves defined, by
 # `declare -f`. Fails if the PKGBUILD doesn't source, BODY doesn't parse, or either defines no
-# prepare(). Neither prepare() is run.
+# prepare(). Neither prepare() is run. BODY is taken from $1 before the PKGBUILD is sourced
+# (whose "set --" would replace it), and the names are prefixed as in pkgbuild_info.
 prepare_cut_is_whole() {
 	# shellcheck disable=SC2016 # expanded by the inner bash
 	(cd "$1" && CARCH=aarch64 bash -c '
+		__n1x_body=$1
 		source ./PKGBUILD >/dev/null || exit 1
-		sourced=$(declare -f prepare) || exit 1
-		cut=$(unset -f prepare; eval "$1" >/dev/null 2>&1 && declare -f prepare) || exit 1
-		[[ $sourced == "$cut" ]]' _ "$2")
+		__n1x_sourced=$(declare -f prepare) || exit 1
+		__n1x_cut=$(unset -f prepare; eval "$__n1x_body" >/dev/null 2>&1 && declare -f prepare) || exit 1
+		[[ $__n1x_sourced == "$__n1x_cut" ]]' _ "$2")
 }
 
 # check_recipe_prepare RECIPEDIR SHA256: fail, saying what to do, unless the recipe's prepare()

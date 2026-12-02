@@ -66,6 +66,16 @@ for arr in 'source_aarch64=(config.aarch64 9000-arm-only.patch)' \
 	eq "pkgbuild prints nothing for build.sh to use: $arr" "" "$(pkgbuild_info "$T/recipe" 2>/dev/null || true)"
 done
 cp "$T/recipe/PKGBUILD.good" "$T/recipe/PKGBUILD"
+# The recipe is sourced in the same shell as pkgbuild_info's own variables, so a recipe that
+# uses those names, as arrays, scalars, readonly or integer, must still read the same.
+pkgbuild_info "$T/recipe" >"$T/pkginfo.good"
+for names in 'list=(a b)' 'var=(a b)' 'src=(a b)' 'i=(a b)' 'list=a var=b src=c i=d' \
+	'declare -r list=a var=b src=c i=d' 'declare -ri list=1 var=2 src=3 i=4'; do
+	{ cat "$T/recipe/PKGBUILD.good"; printf '%s\n' "$names"; } >"$T/recipe/PKGBUILD"
+	eq "pkgbuild: a recipe's own names don't collide with ours: $names" "$(cat "$T/pkginfo.good")" \
+		"$(pkgbuild_info "$T/recipe" 2>&1)"
+done
+cp "$T/recipe/PKGBUILD.good" "$T/recipe/PKGBUILD"
 # The rc variant has its own tarball checksum, so the expected line pairs linux-7.3.tar.xz with it.
 sed -i.bak -e 's/^pkgver=7.3.6$/pkgver=7.4rc3/' \
 	-e 's/^sha256sums=(.8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723./sha256sums=('"'"'7300000000000000000000000000000000000000000000000000000000000073'"'"'/' \
@@ -193,7 +203,17 @@ printf 'pkgver=7.3.6\nprepare() {\n  touch %s/ran\n}\n' "$T" >"$T/prep/PKGBUILD"
 eq "prepare: one that would leave a file is hashed" "$(sed -n '/^prepare() {$/,/^}$/p' "$T/prep/PKGBUILD" | sha256_of -)" \
 	"$(pkgbuild_prepare_sha256 "$T/prep" 2>/dev/null)"
 eq "prepare: and never run" no "$([[ -e $T/ran ]] && echo yes || echo no)"
-unset H c
+# The recipe is sourced next to the check's own variables and its argument, the cut: a recipe
+# that uses the same names (readonly, so an assignment of ours would fail) or runs "set --"
+# at top level is still checked against the cut it came with.
+for top in 'declare -r sourced=a cut=b body=c' 'declare -ra sourced=(a) cut=(b) body=(c)' 'set -- "prepare() { :; }"'; do
+	printf 'pkgver=7.3.6\nprepare() {\n  echo a\n}\n%s\n' "$top" >"$T/prep/PKGBUILD"
+	eq "prepare: a recipe's own names don't collide with ours: $top" "$(printf 'prepare() {\n  echo a\n}\n' | sha256_of -)" \
+		"$(pkgbuild_prepare_sha256 "$T/prep" 2>&1)"
+	printf 'pkgver=7.3.6\nprepare() {\n  echo a\n}\n%s\nprepare() {\n  echo b\n}\n' "$top" >"$T/prep/PKGBUILD"
+	fails "prepare: a later prepare() is still refused with $top" pkgbuild_prepare_sha256 "$T/prep"
+done
+unset H c names top
 
 # --- the checkout's commit ----------------------------------------------------------------------
 if command -v git >/dev/null; then
