@@ -10,7 +10,8 @@
 # modules, as its prepare() applies them (a "name::url" source is the file "name", .zst dropped).
 # It fails if an architecture's source array (source_aarch64 and the like) holds a *.patch:
 # makepkg merges source_$CARCH into source=() before prepare() runs, which this doesn't model,
-# so such a patch would otherwise be skipped without a word.
+# so such a patch would otherwise be skipped without a word. It refuses one in another
+# architecture's array too, which makepkg ignores on aarch64, rather than tell them apart.
 pkgbuild_info() {
 	(cd "$1" && CARCH=aarch64 bash -c '
 		set -e
@@ -20,7 +21,7 @@ pkgbuild_info() {
 			for src in "${list[@]}"; do
 				src=${src%%::*} src=${src##*/} src=${src%.zst}
 				if [[ $src == *.patch ]]; then
-					printf "the recipe has a patch in %s (%s): makepkg adds that array to source=() before prepare(), and build.sh applies only the patches in source=(). Read the recipe and make build.sh apply it in makepkg order first\n" "$var" "$src" >&2
+					printf "the recipe has a patch in %s (%s), and build.sh applies only the patches in source=(). makepkg adds source_aarch64 to source=() before prepare(); it ignores the other architectures\x27 arrays on aarch64, but build.sh refuses a patch in any of them. Read the recipe and, if makepkg applies the patch, make build.sh apply it in makepkg order first\n" "$var" "$src" >&2
 					exit 1
 				fi
 			done

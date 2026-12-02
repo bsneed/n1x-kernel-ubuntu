@@ -62,7 +62,7 @@ for arr in 'source_aarch64=(config.aarch64 9000-arm-only.patch)' \
 	{ grep -v "^$var=" "$T/recipe/PKGBUILD.good"; printf '%s\n' "$arr"; } >"$T/recipe/PKGBUILD"
 	fails "pkgbuild refuses a patch in an architecture array: $arr" pkgbuild_info "$T/recipe"
 	eq "pkgbuild says which array and patch: $arr" 1 \
-		"$(pkgbuild_info "$T/recipe" 2>&1 >/dev/null | grep -c "the recipe has a patch in $var (.*9000.*\.patch): makepkg adds that array to source=() before prepare()")"
+		"$(pkgbuild_info "$T/recipe" 2>&1 >/dev/null | grep -c "the recipe has a patch in $var (.*9000.*\.patch), and build.sh applies only the patches in source=(). makepkg adds source_aarch64 to source=() before prepare(); it ignores the other architectures' arrays on aarch64, but build.sh refuses a patch in any of them")"
 	eq "pkgbuild prints nothing for build.sh to use: $arr" "" "$(pkgbuild_info "$T/recipe" 2>/dev/null || true)"
 done
 cp "$T/recipe/PKGBUILD.good" "$T/recipe/PKGBUILD"
