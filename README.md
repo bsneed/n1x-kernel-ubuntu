@@ -77,13 +77,15 @@ exempts every GB20B where ours exempts only the three N1x laptop IDs. Its own re
   suspend_ops->begin()/end() for s2idle") s2idle no longer runs PSCI's `begin()`, so
   `pm_suspend_via_firmware()` is now false during s2idle on the N1x, as on every arm64 PSCI
   machine whose firmware has SYSTEM_SUSPEND, and each driver that asks takes its "firmware not
-  involved" path. NVMe is the known symptom: without 1119 the drive stays in a host-managed
-  power state, the firmware wakes the SoC every 0.5 s and the laptop draws 11–14 W asleep. In
-  the 7.3.6 tree the other drivers that ask are for hardware the P16 doesn't have (AHCI,
-  e1000e, Intel's integrated Thunderbolt and USB4 hosts, Ice Lake and later, cr50 TPMs, the
-  ChromeOS EC, x86 platform drivers), though an AHCI or e1000e controller behind a USB4 dock
-  would take the new path too. That comes from reading the code; nothing of it has been seen
-  on hardware.
+  involved" path. NVMe is the known symptom. 1119's commit message reports it, measured on a
+  ProArt P16 by its owner (omarchy-pkgs#4271) and on a Surface Laptop Ultra: with the drive
+  left in a host-managed power state, the SoC's power manager wakes it every 0.5 s for the
+  whole sleep and the laptop draws 11–14 W asleep instead of under 2 W. In the 7.3.6 tree the
+  other drivers that ask are for hardware the P16 doesn't have (AHCI, e1000e, Intel's
+  integrated Thunderbolt and USB4 hosts, Ice Lake and later, cr50 TPMs, the ChromeOS EC, x86
+  platform drivers), though an AHCI or e1000e controller behind a USB4 dock would take the new
+  path too. That comes from reading the code. None of this has been seen or tested on our P16
+  with 7.3.6-n1x9.
 - **`patches/ubuntu/`**: deltas this packaging needs on top of Omarchy, applied after its
   patches the same way. 0001, the 7.3.2 stable fix for an MT7925 Wi-Fi reset panic that hung
   the P16, is gone: 7.3.6 has it ([docs/mt7925-reset-panic.md](docs/mt7925-reset-panic.md)).
