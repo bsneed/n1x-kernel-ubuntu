@@ -46,11 +46,14 @@ eq "pkgbuild: patches in order, .zst and :: handled, nvidia-*, .sig and tarballs
 	"0010-archlinux-base.patch 0110-bore-7.0.0.patch renamed-1070-usb4.patch 1119-nvme.patch 3000-after-nvidia.patch" \
 	"$(sed -n 's/^patch //p' "$T/pkginfo" | paste -sd' ')"
 eq "pkgbuild: nothing else" 8 "$(wc -l <"$T/pkginfo" | tr -d ' ')"
-sed -i.bak 's/^pkgver=7.3.6$/pkgver=7.4rc3/' "$T/recipe/PKGBUILD"
+# The rc variant has its own tarball checksum, so the expected line pairs linux-7.3.tar.xz with it.
+sed -i.bak -e 's/^pkgver=7.3.6$/pkgver=7.4rc3/' \
+	-e 's/^sha256sums=(.8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723./sha256sums=('"'"'7300000000000000000000000000000000000000000000000000000000000073'"'"'/' \
+	"$T/recipe/PKGBUILD"
 pkgbuild_info "$T/recipe" >"$T/pkginfo"
 eq "pkgbuild rc: version" "pkgver 7.4rc3" "$(grep '^pkgver ' "$T/pkginfo")"
 eq "pkgbuild rc: rc patch" "rcpatch patch-7.4-rc3" "$(grep '^rcpatch' "$T/pkginfo")"
-eq "pkgbuild rc: tarball of the previous release" "tarball linux-7.3.tar.xz 8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723" \
+eq "pkgbuild rc: tarball of the previous release, with its own sha256" "tarball linux-7.3.tar.xz 7300000000000000000000000000000000000000000000000000000000000073" \
 	"$(grep '^tarball ' "$T/pkginfo")"
 printf 'pkgver=7.3\nsource=(\n' >"$T/recipe/PKGBUILD"
 fails "pkgbuild that does not parse" pkgbuild_info "$T/recipe"
