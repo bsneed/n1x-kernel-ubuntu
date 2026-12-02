@@ -288,6 +288,11 @@ Ubuntu kernels get our NVIDIA modules through DKMS. The NVIDIA user space stays 
 so newer NVIDIA releases, security releases among them, wait until this repository moves to
 them ([details](docs/install.md#updates)).
 
+A new release of this kernel installs as above. Installing it puts GRUB's default back on the
+Ubuntu kernel recorded at the first install, not on the n1x kernel you made the default, so the
+new one boots once with Ubuntu's as the fallback. After a good boot of it, make it the default
+again with `sudo bash scripts/install.sh --default`.
+
 ## Tests
 
 ```sh
