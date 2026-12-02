@@ -52,11 +52,21 @@ limitation into the README.
 
 ## Kernel
 
-- [ ] **Move the base to 7.3.2 or newer and drop `patches/ubuntu/0001`** (the MT7925 reset-panic
-  fix, upstream c182bfe944eb, in 7.3.2). Omarchy's recipe pins kernel.org 7.3; either wait for
-  it to move, or take the 7.3.x tarball ourselves (build.sh checks that the recipe's tarball is
-  `sources`' one, so that is a build.sh change). With 0001 still there, the build fails on it as
-  already applied, which is the reminder.
+- [x] **Move the base to 7.3.2 or newer and drop `patches/ubuntu/0001`** (2026-12-02, 7.3.6-n1x9).
+  Omarchy's recipe moved to kernel.org 7.3.6 (7.3.6-24); 0001 is in it and is gone
+  ([docs/mt7925-reset-panic.md](docs/mt7925-reset-panic.md#dropped-at-736-n1x9)).
+- [ ] **Test 7.3.6-n1x9 on rtx24** (built on spark1, not installed): keyboard and touchpad over
+  boots (0002 rebased, 0003 unchanged), Wi-Fi, USB4 dock, NVIDIA 620 DKMS, s2idle. 7.3.6 has
+  "PM: suspend: Do not call suspend_ops->begin()/end() for s2idle", after which an NVMe drive
+  is no longer shut down for s2idle on PSCI systems and the N1x leaves its deepest state every
+  0.5 s (11–14 W asleep). Omarchy's 1119 shuts it down again on machines whose DMI
+  `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. Those strings come
+  from another P16 H7607BA (BIOS 305, omarchy-pkgs#4271); rtx24's `product_family` was never
+  read here. Check `cat /sys/class/dmi/id/product_family`, that s2idle shuts the drive down
+  with no `nvme.quirks=`, and the power asleep against n1x7's ~6 W.
+- [ ] Omarchy's `nvidia-0010` (7.3.6-24) exempts every GB20B from 620's power-management
+  block; ours exempts only 10de:2e03/2e06/2e13. Keep ours narrow unless NVIDIA says GB10
+  (2E12) suspends too; mention theirs in the NVIDIA report.
 
 ## Power and suspend
 

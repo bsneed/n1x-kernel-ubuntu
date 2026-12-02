@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * n1x-kernel-ubuntu - runs patches/ubuntu/0002's probe retry, as patched into 7.3's
+ * n1x-kernel-ubuntu - runs patches/ubuntu/0002's probe retry, as patched into 7.3.6's
  * i2c-hid-core.c, against a fake I2C HID device, with the host's C compiler.
  *
  * Why: the retry's state machine (defer, retry, give up, and remove, shutdown and system sleep

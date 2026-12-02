@@ -102,6 +102,9 @@ on the P16 is exactly `ASUS`, and `product_name` containing `H7607BA`), a probe 
   also `shutdown_tail` (i2c-hid-acpi's D3cold), as stock never calls shutdown on a device whose
   probe failed. System suspend and hibernation stop the work the same way and start it again
   on resume, on the same schedule (the time asleep doesn't count).
+- Panel followers get no retry, so remove and shutdown handle them as stock. Since 7.3.6
+  (n1x9) stock's shutdown unfollows the panel, as remove does, instead of sending the sleep
+  command; 0002 was rebased onto that unchanged, and the retry harness checks both.
 
 ## Its log lines
 

@@ -24,7 +24,7 @@ eq "generic is not ours" 1 "$(is_n1x_release 7.0.0-44-generic; echo $?)"
 
 # --- sources ---------------------------------------------------------------------------------
 load_sources
-eq "pinned release" "7.3.0-n1x$N1X_REVISION" "$(kernel_release "$KERNEL_VERSION" "$N1X_REVISION")"
+eq "pinned release" "7.3.6-n1x$N1X_REVISION" "$(kernel_release "$KERNEL_VERSION" "$N1X_REVISION")"
 grep -v '^NVIDIA_URL=' sources >"$T/sources"
 # shellcheck disable=SC2016 # expanded by the inner bash
 fails "load_sources needs every key" bash -c '. scripts/lib.sh; load_sources "$1"' _ "$T/sources"

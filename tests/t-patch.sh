@@ -68,36 +68,14 @@ for p in patches/ubuntu/*.patch; do
 	eq "$n: says when to drop it" 1 "$(grep -c '^Drop it when ' "$p")"
 done
 
-# 0001, the mt7925 reset-panic fix, on the 7.3 source it patches (tests/fixtures/linux-7.3 holds
-# excerpts of the two files, which Omarchy's patches do not touch).
-M=patches/ubuntu/0001-mt7925-fix-reset-panic-caused-by-the-wm2-rx-irq-mask.patch
-K=$T/linux-7.3
-MT=$K/drivers/net/wireless/mediatek/mt76/mt7925
-cp -R tests/fixtures/linux-7.3 "$K"
-eq "0001: upstream commit" 1 "$(grep -c '^n1x-kernel-ubuntu: upstream commit c182bfe944eb275f7526cc326f81229b0e974a0c$' "$M")"
-eq "0001: in 7.3.2, and its CVE" 2 "$(grep -c -e 'in 7\.3\.2 as 3c287de98388c3746d8b884de9fd8c3e83f41c04' -e 'CVE-2026-99560' "$M")"
-eq "0001: dropped at 7.3.2" 1 "$(grep -c 'is >= 7\.3\.2' "$M")"
-irq_map() { sed -n '/^static const struct mt792x_irq_map mt7925_irq_map = {$/,/^};$/p' "$MT/pci.c"; }
-eq "0001 fixture: 7.3's mt7925_irq_map sets the WM2 mask" 1 "$(irq_map | grep -c wm2_complete_mask)"
-eq "0001 applies to 7.3" 0 "$(apply_patch "$K" "$M" >/dev/null 2>&1; echo $?)"
-eq "0001: mt7925_irq_map has no WM2 mask" 0 "$(irq_map | grep -c wm2_complete_mask)"
-eq "0001: mt7925_irq_map keeps its other masks" 3 "$(irq_map | grep -c -e '\.all_complete_mask = MT7925_' -e '\.data_complete_mask' -e '\.wm_complete_mask')"
-eq "0001: MT7925_INT_RX_DONE_ALL without WM2" \
-	'#define MT7925_INT_RX_DONE_ALL (MT7925_INT_RX_DONE_DATA | \ MT7925_INT_RX_DONE_WM)' \
-	"$(sed -n '/^#define MT7925_INT_RX_DONE_ALL/,/)$/p' "$MT/regs.h" | paste -sd' ' - | tr -s '\t ' ' ')"
-eq "0001: MT7927 and MT7928 keep their WM2 masks" 2 "$(grep -c '\.wm2_complete_mask = ' "$MT/pci.c")"
-cp -R "$MT" "$T/mt7925-fixed"
-fails "0001 on a tree that has it (7.3.2) fails the build" apply_patch "$K" "$M"
-# (patch leaves its .rej files; the build stops there anyway)
-eq "0001 on a tree that has it is not reverted" "" "$(diff -r -x '*.rej' "$T/mt7925-fixed" "$MT")"
-unset -f irq_map
-
-# 0002, i2c-hid's probe retry on the ProArt P16, on 7.3's i2c-hid-core.c (the whole file, which
+# 0002, i2c-hid's probe retry on the ProArt P16, on 7.3.6's i2c-hid-core.c (the whole file, which
 # Omarchy's patches leave alone).
+K=$T/linux-7.3.6
+cp -R tests/fixtures/linux-7.3.6 "$K"
 Q=patches/ubuntu/0002-hid-i2c-hid-retry-a-failed-probe-on-the-asus-proart-p16.patch
 C=$K/drivers/hid/i2c-hid/i2c-hid-core.c
-eq "0002 fixture: 7.3's i2c-hid-core.c" bd907b7a8d836c30559851ce339cb00df69cd817e163a6c5c901dc7774538e87 \
-	"$(sha256_of tests/fixtures/linux-7.3/drivers/hid/i2c-hid/i2c-hid-core.c)"
+eq "0002 fixture: 7.3.6's i2c-hid-core.c" d5dabe043fa11305dbe61d9eb7e7bcb69a844eac1d0bbb24289087bd46c6fdca \
+	"$(sha256_of tests/fixtures/linux-7.3.6/drivers/hid/i2c-hid/i2c-hid-core.c)"
 eq "0002: not upstream" 1 "$(grep -c '^n1x-kernel-ubuntu: not upstream\.' "$Q")"
 eq "0002: why we carry it" 1 "$(grep -c '^Why we carry it: ' "$Q")"
 eq "0002: names the four devices" 4 "$(grep -c -e 'i2c-MKB0001, 0B05:4B42' -e 'i2c-313030304B544C49, 222A:5554' \
@@ -121,7 +99,7 @@ stock() {
 }
 stock_was=$(stock)
 eq "0002 fixture: no probe retry yet" 0 "$(grep -c probe_retry "$C")"
-eq "0002 applies after Omarchy and 0001" 0 "$(apply_patch "$K" "$Q" >/dev/null 2>&1; echo $?)"
+eq "0002 applies after Omarchy" 0 "$(apply_patch "$K" "$Q" >/dev/null 2>&1; echo $?)"
 eq "0002: the DMI table holds only the P16 H7607BA" \
 	'.ident = "ASUS ProArt P16 H7607BA",|DMI_MATCH(DMI_SYS_VENDOR, "ASUS"),|DMI_MATCH(DMI_PRODUCT_NAME, "H7607BA"),|{ }' \
 	"$(fn 'static const struct dmi_system_id i2c_hid_probe_retry_dmi' | grep -e ident -e DMI_MATCH -e '{ }' | tr -d '\t' | paste -sd'|' -)"

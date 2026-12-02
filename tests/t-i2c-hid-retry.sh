@@ -8,7 +8,7 @@
 IHR=$T/i2c-hid-retry
 IHC=$IHR/drivers/hid/i2c-hid/i2c-hid-core.c
 mkdir -p "${IHC%/*}"
-cp tests/fixtures/linux-7.3/drivers/hid/i2c-hid/i2c-hid-core.c "$IHC"
+cp tests/fixtures/linux-7.3.6/drivers/hid/i2c-hid/i2c-hid-core.c "$IHC"
 eq "retry harness: 0002 applies to the fixture" 0 \
 	"$(apply_patch "$IHR" patches/ubuntu/0002-hid-i2c-hid-retry-a-failed-probe-on-the-asus-proart-p16.patch >/dev/null 2>&1; echo $?)"
 

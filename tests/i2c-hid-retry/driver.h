@@ -19,7 +19,7 @@ static struct i2c_hid_desc fake_desc; /* what the device answers to a descriptor
 
 /*
  * The report descriptors the fake device can send (all RDESC_LEN bytes, the length its HID
- * descriptor gives), and whether 7.3's hid_open_report() rejects each one: hid_parse_collections()
+ * descriptor gives), and whether 7.3.6's hid_open_report() rejects each one: hid_parse_collections()
  * fails on a long item, an item that doesn't fit, an end without a begin collection and a
  * collection left open; an unknown main item (0x00) only warns, and push/pop are global items.
  */

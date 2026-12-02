@@ -1,6 +1,7 @@
 # MT7925 reset panic (patches/ubuntu/0001)
 
-What `patches/ubuntu/0001` fixes, and how it was verified on the ProArt P16.
+What `patches/ubuntu/0001` fixed, and how it was verified on the ProArt P16. It was dropped at
+7.3.6-n1x9, whose base, kernel.org 7.3.6, has the fix (see [Dropped](#dropped-at-736-n1x9)).
 
 ## The bug
 
@@ -62,3 +63,13 @@ On rtx24:
 The forced reset was not run on an unpatched kernel: there it hangs the machine. The roaming
 MCU timeout that set this off was not reproduced; the forced reset covers the same
 `mt7925e_mac_reset` path.
+
+## Dropped at 7.3.6-n1x9
+
+kernel.org 7.3.6 has the fix (7.3.2's 3c287de98388). On the 7.3.6 tree with Omarchy's 7.3.6-24
+patches applied, 0001 applies in reverse with `--fuzz=0` and no rejects, so every line it
+changes is already there: `mt7925_irq_map` sets no `wm2_complete_mask`, `MT7925_INT_RX_DONE_ALL`
+is `MT7925_INT_RX_DONE_DATA | MT7925_INT_RX_DONE_WM`, and the MT7927 and MT7928 maps keep
+theirs. Applied forward, it fails as "Reversed (or previously applied)", which would have
+stopped the build. Omarchy carried the same fix as its 1117 in 7.3-80 and dropped it when it
+moved to 7.3.6.

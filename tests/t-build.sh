@@ -7,8 +7,8 @@
 # --- Omarchy's PKGBUILD (a fixture shaped like linux-omarchy-aarch64's) -------------------------
 mkdir -p "$T/recipe"
 cat >"$T/recipe/PKGBUILD" <<'PKG'
-pkgver=7.3
-pkgrel=75
+pkgver=7.3.6
+pkgrel=24
 _major=${pkgver%%.*}
 if [[ $pkgver == *rc* ]]; then
   _base=${pkgver%rc*}
@@ -25,26 +25,32 @@ source=(
   0010-archlinux-base.patch{,.sig}
   0110-bore-7.0.0.patch.zst
   renamed-1070-usb4.patch::https://example.org/download/1070
+  1119-nvme.patch{,.sig}
+  https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-620.73.04.tar.xz
   nvidia-0003-oled.patch
-  config.aarch64
-  1112-power-wrap.patch
+  v4l2loopback-0.15.4.tar.gz::https://github.com/v4l2loopback/v4l2loopback/archive/refs/tags/v0.15.4.tar.gz
+  3000-after-nvidia.patch
 )
-sha256sums=('87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953'
-            'SKIP' '1111' 'SKIP' '2222' '3333' '4444' '5555' '6666')
+source_aarch64=(config.aarch64)
+sha256sums=('8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723'
+            'SKIP' '1111' 'SKIP' '2222' '3333' '4444' 'SKIP' '5555' '6666' '7777' '8888')
 PKG
 pkgbuild_info "$T/recipe" >"$T/pkginfo"
-eq "pkgbuild: version" "pkgver 7.3" "$(grep '^pkgver ' "$T/pkginfo")"
+eq "pkgbuild: version" "pkgver 7.3.6" "$(grep '^pkgver ' "$T/pkginfo")"
 eq "pkgbuild: no rc patch" "rcpatch " "$(grep '^rcpatch' "$T/pkginfo")"
-eq "pkgbuild: tarball and its sha256" "tarball linux-7.3.tar.xz 87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953" \
+eq "pkgbuild: only the kernel tarball, and its sha256" "tarball linux-7.3.6.tar.xz 8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723" \
 	"$(grep '^tarball ' "$T/pkginfo")"
-eq "pkgbuild: patches in order, .zst and :: handled, nvidia-* left out" \
-	"0010-archlinux-base.patch 0110-bore-7.0.0.patch renamed-1070-usb4.patch 1112-power-wrap.patch" \
+# As its prepare() does: every *.patch in source order, wherever it is (3000 comes after the NVIDIA
+# sources), but not the nvidia-* ones, the .sig files or the other tarballs.
+eq "pkgbuild: patches in order, .zst and :: handled, nvidia-*, .sig and tarballs left out" \
+	"0010-archlinux-base.patch 0110-bore-7.0.0.patch renamed-1070-usb4.patch 1119-nvme.patch 3000-after-nvidia.patch" \
 	"$(sed -n 's/^patch //p' "$T/pkginfo" | paste -sd' ')"
-sed -i.bak 's/^pkgver=7.3$/pkgver=7.4rc3/' "$T/recipe/PKGBUILD"
+eq "pkgbuild: nothing else" 8 "$(wc -l <"$T/pkginfo" | tr -d ' ')"
+sed -i.bak 's/^pkgver=7.3.6$/pkgver=7.4rc3/' "$T/recipe/PKGBUILD"
 pkgbuild_info "$T/recipe" >"$T/pkginfo"
 eq "pkgbuild rc: version" "pkgver 7.4rc3" "$(grep '^pkgver ' "$T/pkginfo")"
 eq "pkgbuild rc: rc patch" "rcpatch patch-7.4-rc3" "$(grep '^rcpatch' "$T/pkginfo")"
-eq "pkgbuild rc: tarball of the previous release" "tarball linux-7.3.tar.xz 87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953" \
+eq "pkgbuild rc: tarball of the previous release" "tarball linux-7.3.tar.xz 8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723" \
 	"$(grep '^tarball ' "$T/pkginfo")"
 printf 'pkgver=7.3\nsource=(\n' >"$T/recipe/PKGBUILD"
 fails "pkgbuild that does not parse" pkgbuild_info "$T/recipe"
