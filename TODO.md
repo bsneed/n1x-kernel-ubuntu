@@ -118,7 +118,8 @@ limitation into the README.
   On rtx24: n1x6, with only the short transfers off DMA, still hung about 15 long reads in 5
   minutes of a bad boot and left the keyboard dead; on that same boot the n1x7 driver ran 120
   long reads clean. n1x7's first boot and first suspend and resume were clean. Still to do:
-  - watch n1x7 over days of boots and lid closes; one clean boot proves little here;
+  - watch n1x7 and later (n1x9 has 0003 unchanged) over days of boots and lid closes; one
+    clean boot proves little here;
   - transfers that send more than 16 bytes still use DMA: see whether the FIFO can be fed
     during a write, and drop DMA altogether;
   - i2c-hid should reset a device after a failed read (a keyboard whose read was cut off

@@ -18,8 +18,8 @@ was triggered.
 
 Upstream fixed it in c182bfe944eb ("wifi: mt76: mt7925: fix reset panic caused by the WM2 rx
 irq mask", 7.4-rc1), backported to 7.3.2 as 3c287de98388; it is CVE-2026-99560. None of
-Omarchy's 7.3-75 patches touch mt76. 0001 is the upstream commit, unchanged, and it goes once
-`KERNEL_VERSION` is 7.3.2 or newer (see TODO.md).
+Omarchy's 7.3-75 patches touch mt76. 0001 was the upstream commit, unchanged, carried until the
+base reached 7.3.2 or newer; it went at 7.3.6-n1x9 ([Dropped](#dropped-at-736-n1x9)).
 
 ## Verification (2026-11-21)
 

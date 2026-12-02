@@ -186,7 +186,8 @@ brought it up cleanly 5.4 s after that. Hence the report descriptor check above.
 
 ## Still to do
 
-- Watch boots of 7.3.0-n1x7 on the P16 for the log lines above. With 0003 a retry should be
+- Watch boots of 7.3.0-n1x7 and later (7.3.6-n1x9 carries 0002 rebased and 0003 unchanged)
+  on the P16 for the log lines above. With 0003 a retry should be
   rare; each one is a transfer that still failed and is worth a look.
 - After a failed read, reset the device. On n1x6 a keyboard whose read was cut off stayed dead,
   bound and with its hid, until it was unbound and bound; no probe failed, so nothing retried.

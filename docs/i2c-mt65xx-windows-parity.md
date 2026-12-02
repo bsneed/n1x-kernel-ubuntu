@@ -1,9 +1,10 @@
 # i2c-mt65xx on the MT8901, driven like Windows drives it (patches/ubuntu/0003)
 
 What `patches/ubuntu/0003` changes in the P16's I2C controller driver, why, and what is and
-isn't known. It is in kernel 7.3.0-n1x7. **Status:** the same code, as an out-of-tree module on
-7.3.0-n1x6, bound all four HID devices on a P16 boot where DMA reads were hanging and ran the
-stress below clean. As part of a packaged kernel it is not validated over boots yet.
+isn't known. It is in kernel 7.3.0-n1x7 and later (unchanged in 7.3.6-n1x9). **Status:** the
+same code, as an out-of-tree module on 7.3.0-n1x6, bound all four HID devices on a P16 boot
+where DMA reads were hanging and ran the stress below clean. As part of a packaged kernel it is
+not validated over boots yet.
 
 ## What goes wrong
 
