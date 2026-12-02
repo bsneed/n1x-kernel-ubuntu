@@ -65,13 +65,21 @@ limitation into the README.
   paths read `pm_resume_via_firmware()` and `pm_suspend_no_platform()`, which s2idle on the N1x
   leaves as 7.3 did (never set and always set), so the devices above should behave as on n1x7;
   of the drivers that read the flag that changed, only NVMe's is for hardware the P16 has. After
-  the change an NVMe drive is no longer shut down for s2idle on PSCI systems and the N1x leaves
-  its deepest state every 0.5 s (11–14 W asleep). Omarchy's 1119 shuts it down again on
-  machines whose DMI `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`.
-  rtx24 matches: read on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family`
-  `ProArt P16`, `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung
-  PM9C1a (144d:a80d). Still to check on n1x9: that s2idle shuts the drive down with no
-  `nvme.quirks=`, and the power asleep against n1x7's ~6 W.
+  the change an NVMe drive is no longer shut down for s2idle on PSCI systems. 1119's commit
+  message reports, from a P16's owner (omarchy-pkgs#4271) and a Surface Laptop Ultra, that the
+  SoC then leaves its deepest state every 0.5 s and draws 11–14 W asleep instead of under 2 W;
+  not seen on rtx24. Omarchy's 1119 shuts the drive down again on machines whose DMI
+  `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. rtx24 matches: read
+  on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family` `ProArt P16`,
+  `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung PM9C1a
+  (144d:a80d). Still to check on n1x9: that s2idle shuts the drive down with no `nvme.quirks=`,
+  and the power it draws asleep, as a figure of its own. There is none to compare it with:
+  7.3.0-n1x7 drew about 6 W in lid-closed s2idle in late November 2026, but on BIOS
+  H7607BA.300, which hid the deeper idle states; BIOS 305 exposes them, and no clean long
+  sleep-power figure for n1x7 on 305 is recorded here. n1x9 doesn't carry PR #5's
+  `patches/ubuntu/0004`, so on BIOS 305 every s2idle ends 4-5 s in unless
+  `gpiolib_acpi.ignore_wake=NVDA9221:00@20` is on the kernel command line: run this test with
+  it, and wake the laptop with a key or the power button, since with it opening the lid doesn't.
 - [ ] Omarchy's `nvidia-0010` (7.3.6-24) exempts every GB20B from 620's power-management
   block; ours exempts only 10de:2e03/2e06/2e13. Keep ours narrow unless NVIDIA says GB10
   (2E12) suspends too; mention theirs in the NVIDIA report.
