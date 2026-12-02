@@ -128,7 +128,64 @@ eq "prepare: says there is none" 1 "$(pkgbuild_prepare_sha256 "$T/prep" 2>&1 | g
 printf 'pkgver=7.3.6\nprepare() {\n  :\n  }\n' >"$T/prep/PKGBUILD"
 fails "prepare: never closed at column 0" pkgbuild_prepare_sha256 "$T/prep"
 fails "prepare: no PKGBUILD" pkgbuild_prepare_sha256 "$T/no-recipe"
-unset H
+# Shaped like the pinned recipe's prepare(): braces, a quoted awk program and a { ...; } group,
+# all indented, an echo to stderr, $(<file). The cut is the whole function, so it is accepted.
+cat >"$T/prep/PKGBUILD" <<'PKG'
+pkgver=7.3.6
+source=(a.patch)
+prepare() {
+  cd $_srcname
+  local src
+  for src in "${source[@]}"; do
+    src="${src%%::*}"
+    [[ $src = *.patch && $src != nvidia-* ]] || continue
+    patch -Np1 --fuzz=0 < "../$src"
+  done
+  awk '/^static const struct x \*y\[\] = \{/,/^};/' a.c |
+    grep -q '&z,' ||
+    { echo "2140: missing" >&2; return 1; }
+  echo "Prepared $(<version)"
+}
+build() {
+  make
+}
+PKG
+eq "prepare: the recipe's shape is cut whole" "$(sed -n '/^prepare() {$/,/^}$/p' "$T/prep/PKGBUILD" | sha256_of -)" \
+	"$(pkgbuild_prepare_sha256 "$T/prep")"
+eq "prepare: and passes its pin" ok \
+	"$(check_recipe_prepare "$T/prep" "$(pkgbuild_prepare_sha256 "$T/prep")" && echo ok)"
+# Where the cut is not what bash defines: a second prepare() later (bash keeps the last), and a
+# "}" at column 0 in a here-document or in a quoted multi-line sed script (the cut stops there).
+# Each is refused, with a message, before any hash is printed or compared.
+prep_split() { # prep_split CASE: a PKGBUILD whose prepare() the cut gets wrong
+	case $1 in
+	second) printf 'pkgver=7.3.6\nprepare() {\n  echo a\n}\nbuild() {\n  :\n}\nprepare() {\n  echo b\n}\n' ;;
+	heredoc) printf 'pkgver=7.3.6\nprepare() {\n  cat >x <<EOF\n{\n}\nEOF\n  echo after\n}\n' ;;
+	sed) printf "pkgver=7.3.6\nprepare() {\n  sed -i '/^a/{\n  s/a/b/\n}' x\n  echo after\n}\n" ;;
+	esac
+}
+for c in second heredoc sed; do
+	prep_split "$c" >"$T/prep/PKGBUILD"
+	fails "prepare: refused, the cut is not bash's prepare() ($c)" pkgbuild_prepare_sha256 "$T/prep"
+	eq "prepare: says the cut is not bash's prepare() ($c)" 1 "$(pkgbuild_prepare_sha256 "$T/prep" 2>&1 |
+		grep -c 'the lines from "prepare() {" to the first "}" at column 0 in .*/PKGBUILD are not the prepare() bash defines')"
+	eq "prepare: prints no hash ($c)" "" "$(pkgbuild_prepare_sha256 "$T/prep" 2>/dev/null)"
+	# Even a pin set to the cut's hash doesn't let it through.
+	fails "prepare: refused even when the pin matches the cut ($c)" check_recipe_prepare "$T/prep" \
+		"$(awk '/^prepare\(\)/ { on = 1 } on { print } on && /^}/ { exit }' "$T/prep/PKGBUILD" | sha256_of -)"
+done
+# A PKGBUILD that doesn't source (prepare() cuts cleanly, then a syntax error) is refused too,
+# and so is one whose prepare() text bash never defines (in a branch that isn't taken).
+printf 'pkgver=7.3.6\nprepare() {\n  :\n}\nsource=(\n' >"$T/prep/PKGBUILD"
+fails "prepare: a PKGBUILD that does not source" pkgbuild_prepare_sha256 "$T/prep"
+printf 'pkgver=7.3.6\nif false; then\nprepare() {\n  :\n}\nfi\n' >"$T/prep/PKGBUILD"
+fails "prepare: a prepare() bash does not define" pkgbuild_prepare_sha256 "$T/prep"
+# Defining prepare() is all the check does with it: it never runs.
+printf 'pkgver=7.3.6\nprepare() {\n  touch %s/ran\n}\n' "$T" >"$T/prep/PKGBUILD"
+eq "prepare: one that would leave a file is hashed" "$(sed -n '/^prepare() {$/,/^}$/p' "$T/prep/PKGBUILD" | sha256_of -)" \
+	"$(pkgbuild_prepare_sha256 "$T/prep" 2>/dev/null)"
+eq "prepare: and never run" no "$([[ -e $T/ran ]] && echo yes || echo no)"
+unset H c
 
 # --- the checkout's commit ----------------------------------------------------------------------
 if command -v git >/dev/null; then

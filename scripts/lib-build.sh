@@ -41,7 +41,9 @@ pkgbuild_info() {
 # pkgbuild_prepare_sha256 RECIPEDIR: the SHA-256 of the recipe's prepare() function, from its
 # "prepare() {" line to the first "}" at column 0 after it, both included. build.sh repeats what
 # that prepare() does (the patch order, its checks), so a new pin must not change it unread.
-# Fails if the PKGBUILD has no prepare() or the function never closes at column 0.
+# Fails if the PKGBUILD has no prepare() or the function never closes at column 0, and if those
+# lines are not the prepare() bash defines (prepare_cut_is_whole). Functions prepare() calls
+# are not hashed.
 pkgbuild_prepare_sha256() {
 	local body
 	body=$(awk '/^(function[ \t]+)?prepare[ \t]*\(\)/ { on = 1 }
@@ -49,7 +51,24 @@ pkgbuild_prepare_sha256() {
 		on && /^}/ { closed = 1; exit }
 		END { exit !closed }' "$1/PKGBUILD") ||
 		{ printf 'no prepare() { ... } closing at column 0 in %s/PKGBUILD\n' "$1" >&2; return 1; }
+	prepare_cut_is_whole "$1" "$body" || {
+		printf 'the lines from "prepare() {" to the first "}" at column 0 in %s/PKGBUILD are not the prepare() bash defines (a later prepare(), or a "}" at column 0 in a here-document or a quoted string), so their hash would not cover what makepkg runs. Read the recipe and make pkgbuild_prepare_sha256 cut the whole function\n' "$1" >&2
+		return 1
+	}
 	printf '%s\n' "$body" | sha256_of -
+}
+
+# prepare_cut_is_whole RECIPEDIR BODY: whether BODY, evaluated alone, defines the same prepare()
+# as sourcing the recipe's PKGBUILD (in a subshell, as pkgbuild_info does) leaves defined, by
+# `declare -f`. Fails if the PKGBUILD doesn't source, BODY doesn't parse, or either defines no
+# prepare(). Neither prepare() is run.
+prepare_cut_is_whole() {
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	(cd "$1" && CARCH=aarch64 bash -c '
+		source ./PKGBUILD >/dev/null || exit 1
+		sourced=$(declare -f prepare) || exit 1
+		cut=$(unset -f prepare; eval "$1" >/dev/null 2>&1 && declare -f prepare) || exit 1
+		[[ $sourced == "$cut" ]]' _ "$2")
 }
 
 # check_recipe_prepare RECIPEDIR SHA256: fail, saying what to do, unless the recipe's prepare()

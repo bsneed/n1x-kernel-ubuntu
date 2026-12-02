@@ -15,7 +15,7 @@ OMARCHY_RECIPE=pkgbuilds/linux-omarchy-aarch64
 # SHA-256 of the recipe's prepare() function, "prepare() {" to its closing "}" at column 0.
 # build.sh does what that prepare() does (pkgbuild_info, scripts/lib-build.sh) and refuses a
 # recipe whose prepare() hashes differently. Update it only after reading the new prepare()
-# against build.sh.
+# against build.sh. The hash doesn't cover functions prepare() calls: read those too.
 OMARCHY_PREPARE_SHA256=9ec261aba75d7c2903d4418b373ce316b737e1baab8bb0368f6530817085e7fa
 
 # Base config: /boot/config-7.0.0-1026-nvidia from Ubuntu's linux-nvidia 7.0.0-1026.27,
