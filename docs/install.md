@@ -117,3 +117,13 @@ failure leaves a consistent 620 install that `--remove` can be run on again.
   name (`linux-image-7.3.6-n1x9`), so it installs next to the previous one, as Ubuntu's
   kernels do. Installing it puts GRUB's default back on Ubuntu's `linux-nvidia` kernel (step 5)
   and boots the new one once; after a good boot, `sudo bash scripts/install.sh --default`.
+- **Old n1x kernels**: they stay installed, and every DKMS upgrade builds the NVIDIA modules
+  and an initramfs for each. `apt autoremove` never removes them (they were installed from
+  files), and `--remove` purges them only together with everything else. Once the new kernel
+  is the default and has proven itself, purge an old one by its release, image and headers in
+  one command: `sudo apt purge linux-image-7.3.0-n1x7 linux-headers-7.3.0-n1x7`. Never purge
+  the running kernel (`uname -r`) or the one GRUB falls back to
+  (`/var/lib/n1x-kernel-ubuntu/previous-kernel`). The image's removal runs DKMS's
+  `kernel_prerm`, which deletes our modules and their DKMS build for that kernel, and drops its
+  initramfs and GRUB entry. `/lib/modules/<release>` may stay behind with only depmod's index
+  files in it; nothing here reads a kernel that has no `/boot/vmlinuz-<release>`.
