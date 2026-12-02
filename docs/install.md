@@ -45,9 +45,10 @@ or would install a NVIDIA 620 package of another version than 620.73.04. Then it
    as the default. Installing a new release (an upgrade, say n1x7 to n1x9) does not: GRUB's
    default goes back to the kernel recorded at the first install, Ubuntu's `linux-nvidia`, not
    to the n1x kernel `--default` chose, and the new release boots once. After a good boot of
-   it, `sudo bash scripts/install.sh --default` makes it the default. Once Ubuntu removes that old kernel (`apt autoremove` keeps the running and
-   the two newest), `install.sh` and `--remove` say so and use the newest installed
-   `linux-nvidia` kernel in its place; run `install.sh` again then, so GRUB's fallback follows.
+   it, `sudo bash scripts/install.sh --default` makes it the default. Once Ubuntu removes that
+   old kernel (`apt autoremove` keeps the running and the two newest), `install.sh` and
+   `--remove` say so and use the newest installed `linux-nvidia` kernel in its place; run
+   `install.sh` again then, so GRUB's fallback follows.
 6. Writes `/etc/systemd/system/nvidia-persistenced.service` when Ubuntu's unit needs it.
    `nvidia-compute-utils-620`'s unit says `Before=systemd-backlight@backlight:nvidia_0.service`
    but runs after `sysinit.target`, which that backlight unit runs before: on the N1x, whose
