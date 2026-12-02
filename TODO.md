@@ -66,11 +66,11 @@ limitation into the README.
   leaves as 7.3 did (never set and always set), so the devices above should behave as on n1x7;
   of the drivers that read the flag that changed, only NVMe's is for hardware the P16 has. After
   the change an NVMe drive is no longer shut down for s2idle on PSCI systems and the N1x leaves
-  its deepest state every 0.5 s (11–14 W asleep). Omarchy's 1119 shuts it down again on machines whose DMI
-  `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. rtx24 matches:
-  read on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family` `ProArt P16`,
-  `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung PM9C1a
-  (144d:a80d). Still to check on n1x9: that s2idle shuts the drive down with no
+  its deepest state every 0.5 s (11–14 W asleep). Omarchy's 1119 shuts it down again on
+  machines whose DMI `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`.
+  rtx24 matches: read on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family`
+  `ProArt P16`, `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung
+  PM9C1a (144d:a80d). Still to check on n1x9: that s2idle shuts the drive down with no
   `nvme.quirks=`, and the power asleep against n1x7's ~6 W.
 - [ ] Omarchy's `nvidia-0010` (7.3.6-24) exempts every GB20B from 620's power-management
   block; ours exempts only 10de:2e03/2e06/2e13. Keep ours narrow unless NVIDIA says GB10
