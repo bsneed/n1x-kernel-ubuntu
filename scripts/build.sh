@@ -87,7 +87,9 @@ git -C "$OMARCHY" diff --quiet HEAD -- || die "omarchy-pkgs checkout has local c
 RECIPE=$OMARCHY/$OMARCHY_RECIPE
 
 # The kernel patches in the recipe's source order, as its prepare() applies them, and the
-# kernel tarball it applies them to, which must be the one ./sources pins.
+# kernel tarball it applies them to, which must be the one ./sources pins. That holds only for
+# the prepare() that was read when the pin was set, so a different one stops the build.
+check_recipe_prepare "$RECIPE" "$OMARCHY_PREPARE_SHA256" || die "omarchy-pkgs $OMARCHY_COMMIT: see above"
 RECIPE_INFO=$(pkgbuild_info "$RECIPE") || die "cannot read $RECIPE/PKGBUILD"
 mapfile -t OMARCHY_PATCHES < <(sed -n 's/^patch //p' <<<"$RECIPE_INFO")
 [[ ${#OMARCHY_PATCHES[@]} -gt 0 ]] || die "no patches found in the Omarchy recipe"

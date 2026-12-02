@@ -12,6 +12,11 @@ KERNEL_SHA256=8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723
 OMARCHY_REPO=https://github.com/omacom/omarchy-pkgs.git
 OMARCHY_COMMIT=65a48c661844d827b6271978ac0f7833035aca06
 OMARCHY_RECIPE=pkgbuilds/linux-omarchy-aarch64
+# SHA-256 of the recipe's prepare() function, "prepare() {" to its closing "}" at column 0.
+# build.sh does what that prepare() does (pkgbuild_info, scripts/lib-build.sh) and refuses a
+# recipe whose prepare() hashes differently. Update it only after reading the new prepare()
+# against build.sh.
+OMARCHY_PREPARE_SHA256=9ec261aba75d7c2903d4418b373ce316b737e1baab8bb0368f6530817085e7fa
 
 # Base config: /boot/config-7.0.0-1026-nvidia from Ubuntu's linux-nvidia 7.0.0-1026.27,
 # taken from the headers package (usr/src/linux-headers-7.0.0-1026-nvidia/.config).

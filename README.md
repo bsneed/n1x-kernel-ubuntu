@@ -62,8 +62,11 @@ exempts every GB20B where ours exempts only the three N1x laptop IDs.
   7.3.6-24). These are all of the recipe's `*.patch` sources except the `nvidia-*` ones,
   applied in its `source=()` order with `patch -Np1 --fuzz=0`, as its `prepare()` does (plus
   `--batch`, so a patch never stops for a question). The build reads the order from the pinned
-  PKGBUILD itself. Its `prepare()` also checks where one Surface hunk (2140) landed; the pinned
-  inputs give the same tree here, where it passes, so `build.sh` doesn't repeat it. Omarchy's
+  PKGBUILD itself, and stops if the recipe's `prepare()` no longer hashes to
+  `OMARCHY_PREPARE_SHA256` in `sources`. To move the pin, set `OMARCHY_COMMIT`, read the new
+  `prepare()` against `scripts/build.sh`, and only then update that hash. Its `prepare()`
+  also checks where one Surface hunk (2140) landed; the pinned inputs give the same tree here,
+  where it passes, so `build.sh` doesn't repeat it. Omarchy's
   [README](https://github.com/omacom/omarchy-pkgs/blob/master/pkgbuilds/linux-omarchy-aarch64/README.md)
   explains each patch. The N1x USB4 work is 1070–1089, 1105 and 1112; the ProArt P16 gets
   1012, 1106, 1107, 1108 and 1119. 1119 shuts the NVMe drive down for s2idle on the P16 and the

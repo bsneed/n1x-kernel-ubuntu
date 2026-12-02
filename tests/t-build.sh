@@ -79,6 +79,57 @@ printf 'pkgver=7.3\nsource=(\n' >"$T/recipe/PKGBUILD"
 fails "pkgbuild that does not parse" pkgbuild_info "$T/recipe"
 fails "pkgbuild missing" pkgbuild_info "$T/no-recipe"
 
+# --- the recipe's prepare() (OMARCHY_PREPARE_SHA256) ---------------------------------------------
+mkdir -p "$T/prep"
+prep_fixture() { # prep_fixture BODYLINE TAIL: a PKGBUILD whose prepare() has BODYLINE, then TAIL
+	cat <<PKG
+pkgver=7.3.6
+prepare_dts() {
+  echo "not prepare"
+}
+prepare() {
+  cd \$_srcname
+  for src in "\${source[@]}"; do
+    [[ \$src = *.patch ]] || continue
+  done
+  $1
+}
+$2
+PKG
+}
+prep_fixture 'echo "Setting config..."' 'build() {
+  make
+}' >"$T/prep/PKGBUILD"
+# The same lines cut out independently: from "prepare() {" to the first "}" at column 0.
+H=$(sed -n '/^prepare() {$/,/^}$/p' "$T/prep/PKGBUILD" | sha256_of -)
+eq "prepare: the fixture's prepare() is what the hash is pinned to" bc8f864a0abcc4f4c6b49b7db4ba8d9938a9bd95c358dfe885eac44a0075c6a9 "$H"
+eq "prepare: hash of prepare() alone" "$H" "$(pkgbuild_prepare_sha256 "$T/prep")"
+eq "prepare: a matching pin passes" ok "$(check_recipe_prepare "$T/prep" "$H" && echo ok)"
+prep_fixture 'echo "Setting config..."' '' >"$T/prep/PKGBUILD"
+eq "prepare: nothing after it, same hash" "$H" "$(pkgbuild_prepare_sha256 "$T/prep")"
+prep_fixture 'echo "Setting config..."' 'build() {
+  make -j1
+}
+package() {
+  :
+}' >"$T/prep/PKGBUILD"
+eq "prepare: other functions after it changed, same hash" "$H" "$(pkgbuild_prepare_sha256 "$T/prep")"
+prep_fixture 'echo "Setting config...";  patch -Np1 < ../extra.patch' 'build() {
+  make
+}' >"$T/prep/PKGBUILD"
+eq "prepare: a changed body changes the hash" 1 "$([[ $(pkgbuild_prepare_sha256 "$T/prep") != "$H" ]] && echo 1)"
+fails "prepare: a changed body fails the pin" check_recipe_prepare "$T/prep" "$H"
+eq "prepare: says it changed and what to do" 1 \
+	"$(check_recipe_prepare "$T/prep" "$H" 2>&1 | grep -c "the recipe's prepare() changed (sha256 [0-9a-f]\{64\}, sources pins $H). Review the new prepare() against build.sh, then update OMARCHY_PREPARE_SHA256")"
+printf 'pkgver=7.3.6\nprepare_dts() {\n  :\n}\nbuild() {\n  make\n}\n' >"$T/prep/PKGBUILD"
+fails "prepare: no prepare() (prepare_dts() is not it)" pkgbuild_prepare_sha256 "$T/prep"
+fails "prepare: no prepare() fails the pin" check_recipe_prepare "$T/prep" "$H"
+eq "prepare: says there is none" 1 "$(pkgbuild_prepare_sha256 "$T/prep" 2>&1 | grep -c 'no prepare() { ... } closing at column 0 in')"
+printf 'pkgver=7.3.6\nprepare() {\n  :\n  }\n' >"$T/prep/PKGBUILD"
+fails "prepare: never closed at column 0" pkgbuild_prepare_sha256 "$T/prep"
+fails "prepare: no PKGBUILD" pkgbuild_prepare_sha256 "$T/no-recipe"
+unset H
+
 # --- the checkout's commit ----------------------------------------------------------------------
 if command -v git >/dev/null; then
 	R=$T/repo

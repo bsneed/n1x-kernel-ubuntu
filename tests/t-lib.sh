@@ -30,6 +30,10 @@ eq "pinned release" "7.3.6-n1x$N1X_REVISION" "$(kernel_release "$KERNEL_VERSION"
 grep -v '^NVIDIA_URL=' sources >"$T/sources"
 # shellcheck disable=SC2016 # expanded by the inner bash
 fails "load_sources needs every key" bash -c '. scripts/lib.sh; load_sources "$1"' _ "$T/sources"
+grep -v '^OMARCHY_PREPARE_SHA256=' sources >"$T/sources"
+# shellcheck disable=SC2016 # expanded by the inner bash
+fails "load_sources needs OMARCHY_PREPARE_SHA256" bash -c '. scripts/lib.sh; load_sources "$1"' _ "$T/sources"
+eq "sources pins a prepare() hash" 1 "$([[ $OMARCHY_PREPARE_SHA256 =~ ^[0-9a-f]{64}$ ]] && echo 1)"
 fails "load_sources needs the file" load_sources "$T/missing"
 printf 'x' >"$T/f"
 fails "verify_sha256 mismatch" verify_sha256 "$T/f" 0000

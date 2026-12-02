@@ -38,6 +38,31 @@ pkgbuild_info() {
 		true')
 }
 
+# pkgbuild_prepare_sha256 RECIPEDIR: the SHA-256 of the recipe's prepare() function, from its
+# "prepare() {" line to the first "}" at column 0 after it, both included. build.sh repeats what
+# that prepare() does (the patch order, its checks), so a new pin must not change it unread.
+# Fails if the PKGBUILD has no prepare() or the function never closes at column 0.
+pkgbuild_prepare_sha256() {
+	local body
+	body=$(awk '/^(function[ \t]+)?prepare[ \t]*\(\)/ { on = 1 }
+		on { print }
+		on && /^}/ { closed = 1; exit }
+		END { exit !closed }' "$1/PKGBUILD") ||
+		{ printf 'no prepare() { ... } closing at column 0 in %s/PKGBUILD\n' "$1" >&2; return 1; }
+	printf '%s\n' "$body" | sha256_of -
+}
+
+# check_recipe_prepare RECIPEDIR SHA256: fail, saying what to do, unless the recipe's prepare()
+# hashes to SHA256 (OMARCHY_PREPARE_SHA256 in sources).
+check_recipe_prepare() {
+	local actual
+	actual=$(pkgbuild_prepare_sha256 "$1") || return 1
+	[[ $actual == "$2" ]] || {
+		printf "the recipe's prepare() changed (sha256 %s, sources pins %s). Review the new prepare() against build.sh, then update OMARCHY_PREPARE_SHA256\n" "$actual" "$2" >&2
+		return 1
+	}
+}
+
 # source_commit: the commit of this checkout, with "-dirty" if it has changes or untracked
 # files. Fails outside a git checkout.
 source_commit() {
