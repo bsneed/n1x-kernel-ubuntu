@@ -55,7 +55,8 @@ without one of those three GPUs.
 615 isn't used here. Ubuntu's 615 user space is 615.71.09, whose kernel modules don't build on
 7.3 (the `dmem_cgroup` API changed). 615.78.08, which does, has no Ubuntu user space. Omarchy
 moved to 620.73.04 too, in 7.3.6, with its own GB20B suspend patch (`nvidia-0010`), which
-exempts every GB20B where ours exempts only the three N1x laptop IDs.
+exempts every GB20B where ours exempts only the three N1x laptop IDs. Its own rebase of
+0003–0009 onto 620 differs from ours in one line, in 0005 (see [Patches](#patches)).
 
 ### Patches
 
@@ -87,6 +88,13 @@ exempts every GB20B where ours exempts only the three N1x laptop IDs.
 - **`patches/nvidia/`**: Omarchy's `nvidia-open-dkms` 0003–0009 (written for 615.78.08),
   rebased onto 620.73.04. None of them are in 620. 0003, 0004, 0006 and 0008 apply as they
   are. 0005, 0007 and 0009 needed context-only changes, which a note in each patch describes.
+  Omarchy rebased the same seven onto 620 itself in 7.3.6 (`nvidia-0003`–`0009` at the pinned
+  commit). Applied to two copies of 620.73.04, the two sets give the same tree but for one line:
+  Omarchy's 0005 sets `bRetrainAfterUnplug = true` in `notifyLongPulseInternal()`'s plug path,
+  right after the OUI handshake, so every plug marks the link for retraining; ours sets it in
+  `notifyLongPulseUnplug()`, so every unplug does. Ours is deliberate: 615's original sets it in
+  the unplug code (just before `getActiveLinkConfig()` and `cancelHdcpCallbacks()`), which 620
+  moved into `notifyLongPulseUnplug()`. Don't sync our 0005 to Omarchy's.
   0010 is this repository's: it lets the N1x GPU go through system suspend on 620 (see
   [Why NVIDIA 620](#why-nvidia-620)). They are applied with `--forward --fuzz=0`, so a patch
   that a new NVIDIA release already contains fails the build instead of being reverted

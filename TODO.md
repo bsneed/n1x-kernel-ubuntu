@@ -68,6 +68,10 @@ limitation into the README.
 - [ ] Omarchy's `nvidia-0010` (7.3.6-24) exempts every GB20B from 620's power-management
   block; ours exempts only 10de:2e03/2e06/2e13. Keep ours narrow unless NVIDIA says GB10
   (2E12) suspends too; mention theirs in the NVIDIA report.
+- [ ] Decide whether to tell Omarchy that its 620 rebase of `nvidia-0005` (7.3.6-24) sets
+  `bRetrainAfterUnplug = true` in `notifyLongPulseInternal()`'s plug path, after the OUI
+  handshake, where its 615 original set it in the unplug code, which 620 moved into
+  `notifyLongPulseUnplug()` (ours is there; README, Patches). Not filed.
 
 ## Power and suspend
 
