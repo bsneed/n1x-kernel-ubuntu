@@ -32,6 +32,7 @@ source=(
   3000-after-nvidia.patch
 )
 source_aarch64=(config.aarch64)
+source_x86_64=(config.x86_64 x86-only.tar.gz)
 sha256sums=('8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723'
             'SKIP' '1111' 'SKIP' '2222' '3333' '4444' 'SKIP' '5555' '6666' '7777' '8888')
 PKG
@@ -45,7 +46,26 @@ eq "pkgbuild: only the kernel tarball, and its sha256" "tarball linux-7.3.6.tar.
 eq "pkgbuild: patches in order, .zst and :: handled, nvidia-*, .sig and tarballs left out" \
 	"0010-archlinux-base.patch 0110-bore-7.0.0.patch renamed-1070-usb4.patch 1119-nvme.patch 3000-after-nvidia.patch" \
 	"$(sed -n 's/^patch //p' "$T/pkginfo" | paste -sd' ')"
-eq "pkgbuild: nothing else" 8 "$(wc -l <"$T/pkginfo" | tr -d ' ')"
+# The architecture arrays hold no patch here (config.aarch64, and x86_64's which makepkg ignores
+# on aarch64), so they add nothing and are no reason to refuse.
+eq "pkgbuild: nothing else, nothing from source_aarch64 or source_x86_64" 8 "$(wc -l <"$T/pkginfo" | tr -d ' ')"
+eq "pkgbuild: no config line" "" "$(grep -i config "$T/pkginfo")"
+# A patch in an architecture array: makepkg merges source_$CARCH into source=() before prepare(),
+# which pkgbuild_info doesn't model, so it refuses rather than skip the patch.
+cp "$T/recipe/PKGBUILD" "$T/recipe/PKGBUILD.good"
+for arr in 'source_aarch64=(config.aarch64 9000-arm-only.patch)' \
+	'source_aarch64=(config.aarch64 9000-arm-only.patch.zst)' \
+	'source_aarch64=(renamed-9000.patch::https://example.org/9000 config.aarch64)' \
+	'source_aarch64=(config.aarch64 nvidia-9000-arm-only.patch)' \
+	'source_x86_64=(config.x86_64 https://example.org/a/9000-x86-only.patch)'; do
+	var=${arr%%=*}
+	{ grep -v "^$var=" "$T/recipe/PKGBUILD.good"; printf '%s\n' "$arr"; } >"$T/recipe/PKGBUILD"
+	fails "pkgbuild refuses a patch in an architecture array: $arr" pkgbuild_info "$T/recipe"
+	eq "pkgbuild says which array and patch: $arr" 1 \
+		"$(pkgbuild_info "$T/recipe" 2>&1 >/dev/null | grep -c "the recipe has a patch in $var (.*9000.*\.patch): makepkg adds that array to source=() before prepare()")"
+	eq "pkgbuild prints nothing for build.sh to use: $arr" "" "$(pkgbuild_info "$T/recipe" 2>/dev/null || true)"
+done
+cp "$T/recipe/PKGBUILD.good" "$T/recipe/PKGBUILD"
 # The rc variant has its own tarball checksum, so the expected line pairs linux-7.3.tar.xz with it.
 sed -i.bak -e 's/^pkgver=7.3.6$/pkgver=7.4rc3/' \
 	-e 's/^sha256sums=(.8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723./sha256sums=('"'"'7300000000000000000000000000000000000000000000000000000000000073'"'"'/' \

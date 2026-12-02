@@ -8,10 +8,24 @@
 #   pkgver 7.3 | rcpatch <_rcpatch or empty> | tarball <file> <sha256> | patch <file> (in order)
 # The patches are every *.patch source except the nvidia-* ones, which belong to its NVIDIA
 # modules, as its prepare() applies them (a "name::url" source is the file "name", .zst dropped).
+# It fails if an architecture's source array (source_aarch64 and the like) holds a *.patch:
+# makepkg merges source_$CARCH into source=() before prepare() runs, which this doesn't model,
+# so such a patch would otherwise be skipped without a word.
 pkgbuild_info() {
 	(cd "$1" && CARCH=aarch64 bash -c '
 		set -e
 		source ./PKGBUILD >/dev/null
+		for var in $(compgen -A arrayvar source_); do
+			declare -n list=$var
+			for src in "${list[@]}"; do
+				src=${src%%::*} src=${src##*/} src=${src%.zst}
+				if [[ $src == *.patch ]]; then
+					printf "the recipe has a patch in %s (%s): makepkg adds that array to source=() before prepare(), and build.sh applies only the patches in source=(). Read the recipe and make build.sh apply it in makepkg order first\n" "$var" "$src" >&2
+					exit 1
+				fi
+			done
+			unset -n list
+		done
 		printf "pkgver %s\nrcpatch %s\n" "$pkgver" "${_rcpatch:-}"
 		for i in "${!source[@]}"; do
 			src=${source[i]%%::*} src=${src##*/}
