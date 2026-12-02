@@ -60,10 +60,11 @@ limitation into the README.
   "PM: suspend: Do not call suspend_ops->begin()/end() for s2idle", after which an NVMe drive
   is no longer shut down for s2idle on PSCI systems and the N1x leaves its deepest state every
   0.5 s (11–14 W asleep). Omarchy's 1119 shuts it down again on machines whose DMI
-  `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. Those strings come
-  from another P16 H7607BA (BIOS 305, omarchy-pkgs#4271); rtx24's `product_family` was never
-  read here. Check `cat /sys/class/dmi/id/product_family`, that s2idle shuts the drive down
-  with no `nvme.quirks=`, and the power asleep against n1x7's ~6 W.
+  `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. rtx24 matches:
+  read on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family` `ProArt P16`,
+  `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung PM9C1a
+  (144d:a80d). Still to check on n1x9: that s2idle shuts the drive down with no
+  `nvme.quirks=`, and the power asleep against n1x7's ~6 W.
 - [ ] Omarchy's `nvidia-0010` (7.3.6-24) exempts every GB20B from 620's power-management
   block; ours exempts only 10de:2e03/2e06/2e13. Keep ours narrow unless NVIDIA says GB10
   (2E12) suspends too; mention theirs in the NVIDIA report.
@@ -122,10 +123,10 @@ limitation into the README.
   - after a give-up of 0002 the device stays bound, so recovering it by hand takes unbind then
     bind (a plain bind gets -EBUSY); releasing the driver from the retry work would deadlock
     against remove.
-- [ ] **BIOS update** once ASUS publishes something newer than H7607BA.300 for this model (none
-  as of 2026-11-21). The BIOS-300 baseline (ACPI dump and both `check.sh` outputs) is in
-  `/home/bsneed/work/bios-300-baseline/` on rtx24 and spark1. Diff the new tables for `_PRW`, then
-  rerun the regression and wake tests.
+- [ ] **BIOS update.** rtx24 has run H7607BA.305 since 2026-11-30. The README's validation was
+  on 300 and is not recorded as repeated on 305. The BIOS-300 baseline (ACPI dump and both
+  `check.sh` outputs) is in `/home/bsneed/work/bios-300-baseline/` on rtx24 and spark1. Diff
+  305's tables for `_PRW`, then rerun the regression and wake tests.
 - [ ] **Long-sleep audio test.** Suspend for 30+ minutes and check the mic, headphone jack and
   tweeters. If they die, try proart-p16-linux's `optional/sleep-audio.sh`.
 - [ ] **Re-verify s2idle with patch 0010 revision 2** (`NVIDIA_N1X_REVISION=2`, scoped to

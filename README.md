@@ -21,7 +21,8 @@ the dock's monitor runs at 60 Hz at most, and replugging a dock loses its displa
 [Known issues](#known-issues)); see [Supported hardware](#supported-hardware) for what was not
 tested. Everything was validated on BIOS 300; recheck after a BIOS update. That was on
 kernel.org 7.3 (7.3.0-n1x1 to n1x7); 7.3.6-n1x9, on 7.3.6 and Omarchy's 7.3.6-24, is built but
-not yet tested on the P16 ([TODO.md](TODO.md)).
+not yet booted on any machine ([TODO.md](TODO.md)). The P16 has run BIOS H7607BA.305 since
+2026-11-30; this validation is not recorded as repeated on it.
 
 ## What's in it
 
