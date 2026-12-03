@@ -153,7 +153,7 @@ others() { # every compatible's initialiser but the MT8901's
 		[[ $c == mt8901_compat ]] || fn "static const struct mtk_i2c_compatible $c = {"
 	done
 }
-new_fields='reinit_per_xfer|dma_rx_done_wait|fifo_depth'
+new_fields='reinit_per_xfer|dma_rx_done_wait|stop_dma_before_unmap|fifo_depth'
 compats_was=$(compats | paste -sd' ' -) others_was=$(others)
 mt8901_was=$(fn 'static const struct mtk_i2c_compatible mt8901_compat = {')
 stock_was=$(fn 'static void mtk_i2c_init_hw(')$(fn 'static irqreturn_t mtk_i2c_irq(')$(fn 'static const struct of_device_id mtk_i2c_of_match')$(fn 'static const struct acpi_device_id mtk_i2c_acpi_match')
@@ -164,9 +164,9 @@ eq "0003: the same compatibles" "$compats_was" "$(compats | paste -sd' ' -)"
 eq "0003: every other compatible's initialiser is unchanged" "$others_was" "$(others)"
 eq "0003: mt8901_compat is as it was but for its new fields" "$mt8901_was" \
 	"$(fn 'static const struct mtk_i2c_compatible mt8901_compat = {' | grep -vE "^	\.($new_fields) = ")"
-eq "0003: ... which are all three, set" ".reinit_per_xfer = 1,|.dma_rx_done_wait = 1,|.fifo_depth = 16," \
+eq "0003: ... which are all four, set" ".reinit_per_xfer = 1,|.dma_rx_done_wait = 1,|.stop_dma_before_unmap = 1,|.fifo_depth = 16," \
 	"$(fn 'static const struct mtk_i2c_compatible mt8901_compat = {' | grep -E "^	\.($new_fields) = " | tr -d '\t' | paste -sd'|' -)"
-eq "0003: only mt8901_compat sets them" 3 "$(grep -cE "^	\.($new_fields) = " "$C")"
+eq "0003: only mt8901_compat sets them" 4 "$(grep -cE "^	\.($new_fields) = " "$C")"
 eq "0003: init_hw, the IRQ handler and the match tables are unchanged" "$stock_was" \
 	"$(fn 'static void mtk_i2c_init_hw(')$(fn 'static irqreturn_t mtk_i2c_irq(')$(fn 'static const struct of_device_id mtk_i2c_of_match')$(fn 'static const struct acpi_device_id mtk_i2c_acpi_match')"
 cp "$C" "$T/mt65xx-0003.c"

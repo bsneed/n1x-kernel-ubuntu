@@ -70,13 +70,13 @@ fixes the cross-controller DMA fault.
 
 Signed-off-by: Brandon Sneed <brandon@redf.net>
 ---
- drivers/i2c/busses/i2c-mt65xx.c | 243 ++++++++++++++++++++++++++++++++
- 1 file changed, 243 insertions(+)
+ drivers/i2c/busses/i2c-mt65xx.c | 293 ++++++++++++++++++++++++++++++++
+ 1 file changed, 293 insertions(+)
 
 diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 --- a/drivers/i2c/busses/i2c-mt65xx.c
 +++ b/drivers/i2c/busses/i2c-mt65xx.c
-@@ -62,11 +62,20 @@
+@@ -62,11 +62,22 @@
  #define I2C_DMA_DIR_CHANGE		0x0200
  #define I2C_DMA_START_EN		0x0001
  #define I2C_DMA_INT_FLAG_NONE		0x0000
@@ -93,11 +93,13 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +
 +/* How long the RX DMA may lag behind TRANSAC_COMP: polls of 20-30 us, 20 ms in all */
 +#define I2C_DMA_RX_DONE_POLLS		1000
++/* How long a warm reset may take to stop the DMA channel: polls of 10-20 us, at least 1 ms */
++#define I2C_DMA_STOP_POLLS		100
 +
  #define MAX_SAMPLE_CNT_DIV		8
  #define MAX_STEP_CNT_DIV		64
  #define MAX_CLOCK_DIV_8BITS		256
-@@ -271,6 +280,23 @@
+@@ -271,6 +282,29 @@
  	unsigned char dma_sync: 1;
  	unsigned char ltiming_adjust: 1;
  	unsigned char apdma_sync: 1;
@@ -113,6 +115,12 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +	 */
 +	unsigned char dma_rx_done_wait: 1;
 +	/*
++	 * After a transfer that timed out, stop the DMA channel before its
++	 * buffers are unmapped and handed back, not after: a write the
++	 * channel still owes must not land in memory that is no longer ours.
++	 */
++	unsigned char stop_dma_before_unmap: 1;
++	/*
 +	 * Transfers that send up to this many bytes go through the
 +	 * controller's FIFO with no DMA, whatever they read: the driver
 +	 * empties the FIFO while a read runs. 0: always use DMA.
@@ -121,17 +129,18 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  	unsigned char max_dma_support;
  	/*
  	 * Parent clock rate to use when the platform does not expose a
-@@ -548,6 +574,9 @@
+@@ -548,6 +582,10 @@
  	.dma_sync = 0,
  	.ltiming_adjust = 1,
  	.apdma_sync = 1,
 +	.reinit_per_xfer = 1,
 +	.dma_rx_done_wait = 1,
++	.stop_dma_before_unmap = 1,
 +	.fifo_depth = 16,
  	.max_dma_support = 40,
  	/*
  	 * MT8901 I2C on firmware-managed platforms: the IP is clocked off
-@@ -1036,6 +1065,198 @@
+@@ -1036,6 +1074,223 @@
  		readl(i2c->pdmabase + OFFSET_RX_4G_MODE));
  }
  
@@ -327,10 +336,35 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +	return false;
 +}
 +
++/*
++ * Stop the DMA channel and reset the controller after a transfer that timed
++ * out, before the channel's buffers are unmapped and handed back. A warm reset
++ * lets the channel finish the write it has started and stop, and it clears
++ * WARM_RST when it has: the test the multi-message reset in
++ * mtk_i2c_do_transfer() uses. mtk_i2c_init_hw() then does what it does after
++ * any timeout, the hard reset of the channel included. True if the channel's
++ * enable bit is clear after that, as mtk_i2c_rx_dma_done() reads it.
++ */
++static bool mtk_i2c_stop_dma(struct mtk_i2c *i2c)
++{
++	unsigned int i;
++
++	writel(I2C_DMA_HANDSHAKE_RST | I2C_DMA_WARM_RST,
++	       i2c->pdmabase + OFFSET_RST);
++	for (i = 0; i < I2C_DMA_STOP_POLLS; i++) {
++		if (!(readl(i2c->pdmabase + OFFSET_RST) & I2C_DMA_WARM_RST))
++			break;
++		usleep_range(10, 20);
++	}
++	mtk_i2c_init_hw(i2c);
++
++	return !(readl(i2c->pdmabase + OFFSET_EN) & I2C_DMA_START_EN);
++}
++
  static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
  			       int num, int left_num)
  {
-@@ -1052,6 +1273,9 @@
+@@ -1052,6 +1307,9 @@
  	dma_addr_t wpaddr = 0;
  	int ret;
  
@@ -340,7 +374,7 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  	i2c->irq_stat = 0;
  
  	if (i2c->auto_restart)
-@@ -1240,6 +1464,18 @@
+@@ -1240,10 +1498,36 @@
  	ret = wait_for_completion_timeout(&i2c->msg_complete,
  					  i2c->adap.timeout);
  
@@ -359,7 +393,34 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  	/* Clear interrupt mask */
  	mtk_i2c_writew(i2c, ~(restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
  			    I2C_ARB_LOST | I2C_TRANSAC_COMP), OFFSET_INTR_MASK);
-@@ -1318,6 +1554,13 @@
+ 
++	/*
++	 * A timeout can leave the channel owing a write: stop it before its
++	 * buffers go back. If it doesn't stop, keep them mapped and allocated.
++	 */
++	if (ret == 0 && i2c->dev_comp->stop_dma_before_unmap) {
++		dev_dbg(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
++		i2c_dump_register(i2c);
++		if (!mtk_i2c_stop_dma(i2c)) {
++			dev_err(i2c->dev, "addr: %x, DMA channel still running after a reset, its buffers leak\n",
++				msgs->addr);
++			return -ETIMEDOUT;
++		}
++	}
++
+ 	if (i2c->op == I2C_MASTER_WR) {
+ 		dma_unmap_single(i2c->dev, wpaddr,
+ 				 msgs->len, DMA_TO_DEVICE);
+@@ -1265,6 +1549,8 @@
+ 	}
+ 
+ 	if (ret == 0) {
++		if (i2c->dev_comp->stop_dma_before_unmap)
++			return -ETIMEDOUT;
+ 		dev_dbg(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
+ 		i2c_dump_register(i2c);
+ 		mtk_i2c_init_hw(i2c);
+@@ -1318,6 +1604,13 @@
  	else
  		i2c->ignore_restart_irq = false;
  

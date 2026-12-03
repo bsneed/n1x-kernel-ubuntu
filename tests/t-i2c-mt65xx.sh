@@ -43,6 +43,7 @@ static bool mtk_i2c_fits_fifo(
 static bool mtk_i2c_fifo_read(
 static int mtk_i2c_do_transfer_fifo(
 static bool mtk_i2c_rx_dma_done(
+static bool mtk_i2c_stop_dma(
 EOF
 for v in patched stock; do
 	f=$IMT/patched/drivers/i2c/busses/i2c-mt65xx.c

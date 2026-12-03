@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * n1x-kernel-ubuntu - what each failure returns on the MT8901, what a DMA transfer leaves when
- * its RX channel finishes late, and stock's order of unmap and reset on another compatible.
+ * n1x-kernel-ubuntu - what each failure returns on the MT8901, and (F2) in which order a DMA
+ * transfer that timed out stops its channel and gives its buffers back: the channel must have
+ * stopped before any buffer is unmapped or returned, on every timeout path, and a channel that
+ * doesn't stop keeps its buffers. Other compatibles keep stock's order.
  */
 
 static int err_case(const struct mtk_i2c_compatible *comp, const char *name, const char *shape,
@@ -20,6 +22,15 @@ static int err_case(const struct mtk_i2c_compatible *comp, const char *name, con
 	checki("returns", ret, got);
 	xfer_free(&x);
 	return got;
+}
+
+/* A DMA timeout on the MT8901: the order of stop, unmaps and puts, and what is left */
+static void f2_case(const char *name, const char *shape, struct outcome o, const char *order, const char *left)
+{
+	err_case(mt8901(), name, shape, o, -ETIMEDOUT);
+	check("the channel stops before its buffers go back", order, memory_order());
+	check("what is left", left, leftovers());
+	check("CONTROL as init_hw left it", "yes", F.reg[OFFSET_CONTROL] == control_after_init ? "yes" : "no");
 }
 
 static void cases_errors(void)
@@ -76,6 +87,41 @@ static void cases_errors(void)
 		xfer_free(&x);
 	}
 
+	/* F2: the channel stops before its buffers are unmapped and returned, on every timeout */
+	f2_case("RX DMA never finishes", "w17 r17", (struct outcome){ OK, .lag = LAG_FOREVER },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	f2_case("RX DMA never finishes, DMA_SAFE", "w17s r40s", (struct outcome){ OK, .lag = LAG_FOREVER },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	f2_case("timeout owing 8 bytes", "w17 r17", (struct outcome){ HANG, 8 },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	f2_case("timeout owing nothing", "w17 r17", (struct outcome){ HANG },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	f2_case("write timeout", "w40", (struct outcome){ HANG },
+		"stopped unmap-tx put-wr", "bounces=0 maps=0 bad=");
+	f2_case("warm reset doesn't stop it, the hard reset does", "w17 r17",
+		(struct outcome){ OK, .lag = LAG_FOREVER, .warm_stuck = true },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	check("warm reset first", "dma-warm", first_of("dma-warm", "dma-hard"));
+	/* Nothing stops it: its buffers stay mapped and allocated, on purpose */
+	f2_case("the channel never stops", "w17 r17",
+		(struct outcome){ OK, .lag = LAG_FOREVER, .warm_stuck = true, .hard_stuck = true },
+		"err", "bounces=2 maps=2 bad=");
+	f2_case("the channel never stops, owing 8 bytes", "w17 r17",
+		(struct outcome){ HANG, 8, .warm_stuck = true, .hard_stuck = true }, "err", "bounces=2 maps=2 bad=");
+
+	/* The RX DMA wait: 1000 polls of 20-30 us, so at least 20 ms, then the stop */
+	{
+		struct xfer x;
+
+		snprintf(scenario, sizeof(scenario), "MT8901, how long the RX DMA wait lasts");
+		setup(mt8901());
+		F.out[0] = (struct outcome){ OK, .lag = LAG_FOREVER };
+		xfer_parse(&x, "w17 r17");
+		run(&x);
+		checki("polls of the enable bit (and one after the stop)", 1001, F.en_reads);
+		checki("ms waited (sleeps at their minimum)", 20, now_us / 1000);
+		xfer_free(&x);
+	}
 	/* A channel that finishes late within the wait: the read succeeds, whole */
 	{
 		struct xfer x;
