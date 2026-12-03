@@ -13,6 +13,10 @@ static u32 dma_read(size_t off)
 			dma_stop();
 		return F.en ? I2C_DMA_START_EN : 0;
 	}
+	if (off == OFFSET_RST && F.warm_left > 0 && !--F.warm_left) {
+		dma_stop();
+		F.dma[OFFSET_RST / 4] &= ~I2C_DMA_WARM_RST;
+	}
 	return F.dma[off / 4];
 }
 static void dma_write(u32 v, size_t off)
@@ -31,15 +35,22 @@ static void dma_write(u32 v, size_t off)
 	F.dma[OFFSET_RST / 4] = v;
 	if (v & I2C_DMA_WARM_RST) {
 		EVENT("dma-warm ");
-		if (!(F.en && F.out[F.msg].warm_stuck)) {
+		if (F.en && F.out[F.msg].warm_reads) {
+			/* the channel finishes its burst, then stops: WARM_RST stays set till then */
+			if (!F.warm_left)
+				F.warm_left = F.out[F.msg].warm_reads;
+		} else if (!(F.en && F.out[F.msg].warm_stuck)) {
 			dma_stop();
 			F.dma[OFFSET_RST / 4] &= ~I2C_DMA_WARM_RST;
 		}
 	}
 	if (v & I2C_DMA_HARD_RST) {
 		EVENT("dma-hard ");
-		if (!(F.en && F.out[F.msg].hard_stuck))
+		if (!(F.en && F.out[F.msg].hard_stuck)) {
 			dma_stop();
+			F.warm_left = 0;
+			F.dma[OFFSET_RST / 4] &= ~I2C_DMA_WARM_RST;
+		}
 	}
 }
 

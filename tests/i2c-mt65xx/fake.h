@@ -30,6 +30,7 @@ struct outcome {
 	int extra;		/* bytes past the asked length (a broken controller) */
 	int lag;		/* DMA read: enable-bit reads before the last chunk lands */
 	bool warm_stuck, hard_stuck;
+	int warm_reads;		/* a warm reset of a running channel: RST reads until it is done */
 };
 
 static u8 i2c_mem[0x1000], dma_mem[0x100];
@@ -41,7 +42,7 @@ static struct fake {
 	struct outcome out[8]; int msg;		/* the script; the message on the bus */
 	bool busy, stalled, dma_mode, held, broken, start_mul;
 	int txlen, rxlen, sent, delivered, target, delay;
-	bool en; int owed; dma_addr_t owed_iova; int owed_off, lag;
+	bool en; int owed; dma_addr_t owed_iova; int owed_off, lag, warm_left;
 	u8 tx[256]; int ntx;			/* the first bytes the device received */
 	int resets, starts, en_reads;
 } F;

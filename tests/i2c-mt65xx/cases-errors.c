@@ -31,6 +31,7 @@ static void f2_case(const char *name, const char *shape, struct outcome o, const
 	check("the channel stops before its buffers go back", order, memory_order());
 	check("what is left", left, leftovers());
 	check("CONTROL as init_hw left it", "yes", F.reg[OFFSET_CONTROL] == control_after_init ? "yes" : "no");
+	checki("no reset after the buffers go back", 0, count_after("reset", "unmap-"));
 }
 
 static void cases_errors(void)
@@ -102,6 +103,16 @@ static void cases_errors(void)
 		(struct outcome){ OK, .lag = LAG_FOREVER, .warm_stuck = true },
 		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
 	check("warm reset first", "dma-warm", first_of("dma-warm", "dma-hard"));
+	/* The warm reset takes a while: the hard one waits for it, so the owed write lands first */
+	f2_case("warm reset done after 3 polls", "w17 r17", (struct outcome){ HANG, 8, .warm_reads = 3 },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	checki("the hard reset only after the warm one is done", 1, count_after("dma-hard", "stopped"));
+	f2_case("warm reset done after 100 polls", "w17 r17", (struct outcome){ HANG, 8, .warm_reads = 100 },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	checki("the hard reset only after the warm one is done", 1, count_after("dma-hard", "stopped"));
+	f2_case("warm reset not done in 100 polls", "w17 r17", (struct outcome){ HANG, 8, .warm_reads = 101 },
+		"stopped unmap-tx unmap-rx put-wr put-rd", "bounces=0 maps=0 bad=");
+	checki("then the hard reset stops it", 0, count_after("dma-hard", "stopped"));
 	/* Nothing stops it: its buffers stay mapped and allocated, on purpose */
 	f2_case("the channel never stops", "w17 r17",
 		(struct outcome){ OK, .lag = LAG_FOREVER, .warm_stuck = true, .hard_stuck = true },
