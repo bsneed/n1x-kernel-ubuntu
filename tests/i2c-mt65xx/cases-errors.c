@@ -62,6 +62,20 @@ static void cases_errors(void)
 	err_case(mt8901(), "arbitration lost, FIFO", "r4", (struct outcome){ ARB }, 1);
 	err_case(mt8901(), "arbitration lost, DMA", "w17", (struct outcome){ ARB }, 1);
 	err_case(mt8192, "arbitration lost, stock", "w17", (struct outcome){ ARB }, 1);
+	/* A failure in the middle of a chain ends it: no later message, one reset more */
+	{
+		struct xfer x;
+
+		snprintf(scenario, sizeof(scenario), "MT8901, chain w2 r4 w3, the read times out");
+		setup(mt8901());
+		F.out[1] = (struct outcome){ HANG };
+		xfer_parse(&x, "w2 r4 w3");
+		checki("returns", -ETIMEDOUT, run(&x));
+		check("paths", "fifo fifo", paths());
+		checki("controller resets", 2, F.resets);
+		xfer_free(&x);
+	}
+
 	/* A channel that finishes late within the wait: the read succeeds, whole */
 	{
 		struct xfer x;

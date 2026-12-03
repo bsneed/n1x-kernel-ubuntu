@@ -70,8 +70,8 @@ fixes the cross-controller DMA fault.
 
 Signed-off-by: Brandon Sneed <brandon@redf.net>
 ---
- drivers/i2c/busses/i2c-mt65xx.c | 239 ++++++++++++++++++++++++++++++++
- 1 file changed, 239 insertions(+)
+ drivers/i2c/busses/i2c-mt65xx.c | 243 ++++++++++++++++++++++++++++++++
+ 1 file changed, 243 insertions(+)
 
 diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 --- a/drivers/i2c/busses/i2c-mt65xx.c
@@ -104,7 +104,7 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +	/*
 +	 * Reset the controller and its DMA channel before every transfer,
 +	 * as the vendor's Windows driver does, instead of only at probe,
-+	 * at resume and after a timeout.
++	 * at resume and after a timeout: once, before its first message.
 +	 */
 +	unsigned char reinit_per_xfer: 1;
 +	/*
@@ -330,20 +330,17 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
  			       int num, int left_num)
  {
-@@ -1052,6 +1273,12 @@
+@@ -1052,6 +1273,9 @@
  	dma_addr_t wpaddr = 0;
  	int ret;
  
-+	if (i2c->dev_comp->reinit_per_xfer)
-+		mtk_i2c_init_hw(i2c);
-+
 +	if (mtk_i2c_fits_fifo(i2c, msgs))
 +		return mtk_i2c_do_transfer_fifo(i2c, msgs, num, left_num);
 +
  	i2c->irq_stat = 0;
  
  	if (i2c->auto_restart)
-@@ -1240,6 +1467,18 @@
+@@ -1240,6 +1464,18 @@
  	ret = wait_for_completion_timeout(&i2c->msg_complete,
  					  i2c->adap.timeout);
  
@@ -362,6 +359,20 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  	/* Clear interrupt mask */
  	mtk_i2c_writew(i2c, ~(restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
  			    I2C_ARB_LOST | I2C_TRANSAC_COMP), OFFSET_INTR_MASK);
+@@ -1318,6 +1554,13 @@
+ 	else
+ 		i2c->ignore_restart_irq = false;
+ 
++	/*
++	 * Once per transfer: a reset between its messages would break the
++	 * repeated-start chain they make on the bus.
++	 */
++	if (i2c->dev_comp->reinit_per_xfer)
++		mtk_i2c_init_hw(i2c);
++
+ 	while (left_num--) {
+ 		if (!msgs->buf) {
+ 			dev_dbg(i2c->dev, "data buffer is NULL.\n");
 -- 
 2.50.1
 

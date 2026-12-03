@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * n1x-kernel-ubuntu - which path each message shape takes on the MT8901 (FIFO or DMA), that the
- * data arrives whole, and what the FIFO path leaves in the registers. Also: every other
+ * data arrives whole, that the controller is reset once per transfer and never between the
+ * messages of one, and what the FIFO path leaves in the registers. Also: every other
  * compatible sends everything by DMA, with no reset (traces.c compares them with stock).
  */
 
@@ -20,6 +21,10 @@ static const struct { const char *shape; int ret; const char *paths; } mt8901_sh
 	/* write-then-read: one bus message, by what it writes */
 	{ "w1 r1", 2, "fifo" }, { "w16 r16", 2, "fifo" }, { "w16 r17", 2, "fifo" },
 	{ "w16s r300s", 2, "fifo" }, { "w17 r17", 2, "dma" }, { "w17 r1", 2, "dma" },
+	/* repeated-start chains: a bus message each */
+	{ "w2 w3", 2, "fifo fifo" }, { "r4 w2", 2, "fifo fifo" }, { "w2 @r4", 2, "fifo fifo" },
+	{ "r20 r20", 2, "fifo fifo" }, { "w2 r4 w3", 3, "fifo fifo fifo" },
+	{ "w17 w2 r20", 3, "dma fifo fifo" }, { "w2 w17", 2, "fifo dma" },
 };
 
 /* The DMA channel's registers, but RST (init_hw's), before and after a FIFO-only transfer */
@@ -47,7 +52,7 @@ static void cases_path(void)
 		check("path of each bus message", mt8901_shapes[i].paths, paths());
 		check("data", ret > 0 ? "ok" : "-", ret > 0 ? data_ok(&x) : "-");
 		check("nothing held, nothing misused", "bounces=0 maps=0 bad=", leftovers());
-		/* one reset, before the message */
+		/* F3: one reset, before the first message; none between the messages */
 		checki("controller resets", 1, F.resets);
 		check("the reset comes before any message", "reset", first_of("reset", "start"));
 		if (!strstr(paths(), "dma") && ret > 0) {
@@ -60,6 +65,20 @@ static void cases_path(void)
 			       (I2C_TRANSAC_COMP | I2C_ACKERR | I2C_HS_NACKERR | I2C_ARB_LOST |
 				(x.n == 2 && !strcmp(paths(), "fifo") ? 0 : I2C_RS_TRANSFER)));
 		}
+		xfer_free(&x);
+	}
+
+	/* F3, per chain: each message of a repeated-start chain follows the one before */
+	static const char *const chains[] = { "w2 w3", "r4 w2", "w2 @r4", "w2 r4 w3", "w17 w2 r20", "r20 r20" };
+	for (size_t i = 0; i < sizeof(chains) / sizeof(*chains); i++) {
+		struct xfer x;
+
+		snprintf(scenario, sizeof(scenario), "MT8901, chain %s", chains[i]);
+		setup(mt8901());
+		xfer_parse(&x, chains[i]);
+		run(&x);
+		checki("resets after the first message", 0, count_after("reset", "start"));
+		check("the bus saw one transaction", "", bads);
 		xfer_free(&x);
 	}
 
