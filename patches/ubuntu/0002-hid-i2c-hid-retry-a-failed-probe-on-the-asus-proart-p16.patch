@@ -20,10 +20,15 @@ It happens on cold boots and on restarts, on battery and on the
 charger, so nothing at shutdown causes it. None of Omarchy's patches
 (7.3.6-24) touch i2c-hid-core.c.
 
-The devices are slow, not dead: binding i2c_hid_acpi to them by hand
-2-3 minutes later brought back the keyboard, the touchscreen and the
-touchpad, and the ASUS device on a later try. I2C traces of the
-failures show the controller stalled mid-transfer (INTR_STAT 0, nothing
+The devices answer; the SoC's I2C DMA doesn't. On a bad boot it hangs
+transfers or cuts reads short for as long as the SoC stays in that
+state, which can last minutes or fade within the boot
+(docs/i2c-mt65xx-windows-parity.md; 0003 keeps reads off that DMA, and
+this patch is the net under it). So binding i2c_hid_acpi to them by
+hand 2-3 minutes later brought back the keyboard, the touchscreen and
+the touchpad, and the ASUS device on a later try, which first read as
+devices that were slow, not dead. I2C traces of the failures show the
+controller stalled mid-transfer (INTR_STAT 0, nothing
 received), and an immediate retry of a stalled command often works.
 
 So on a machine in a DMI table that holds only the P16 H7607BA
@@ -92,7 +97,8 @@ A device that gave up stays bound to its driver with no hid: to try
 again by hand, unbind it and bind it (a plain bind gets -EBUSY).
 
 Drop it when upstream i2c-hid retries such probes itself (then build.sh's
-patch -N fails on it), or when ASUS firmware answers in time at boot.
+patch -N fails on it), or when NVIDIA or ASUS firmware fixes the SoC's
+I2C DMA fault that 0003 works around.
 
 Signed-off-by: Brandon Sneed <brandon@redf.net>
 ---
@@ -100,7 +106,7 @@ Signed-off-by: Brandon Sneed <brandon@redf.net>
  1 file changed, 304 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/hid/i2c-hid/i2c-hid-core.c b/drivers/hid/i2c-hid/i2c-hid-core.c
-index a8a9854..1e10181 100644
+index a8a9854..0b03bb1 100644
 --- a/drivers/hid/i2c-hid/i2c-hid-core.c
 +++ b/drivers/hid/i2c-hid/i2c-hid-core.c
 @@ -24,6 +24,7 @@
@@ -162,10 +168,10 @@ index a8a9854..1e10181 100644
 + * report descriptor that i2c_hid_probe_retry_check_rdesc() rejects (-EBADMSG),
 + * is retried in the background instead of failing for good.
 + *
-+ * ASUS ProArt P16 H7607BA: its I2C HID devices (keyboard, touchpad,
-+ * touchscreen, ASUS HID device) sometimes don't answer for the first minutes
-+ * after power-up, on cold boots and restarts alike, and the I2C controller
-+ * times out. They answer later.
++ * ASUS ProArt P16 H7607BA: on some boots, cold and warm alike, the SoC's I2C
++ * DMA hangs transfers to its I2C HID devices (keyboard, touchpad,
++ * touchscreen, ASUS HID device) or cuts their reads short, for as long as the
++ * SoC stays in that state. The devices answer; the transfers fail.
 + */
 +static const struct dmi_system_id i2c_hid_probe_retry_dmi[] = {
 +	{

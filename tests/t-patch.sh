@@ -80,7 +80,7 @@ eq "0002: not upstream" 1 "$(grep -c '^n1x-kernel-ubuntu: not upstream\.' "$Q")"
 eq "0002: why we carry it" 1 "$(grep -c '^Why we carry it: ' "$Q")"
 eq "0002: names the four devices" 4 "$(grep -c -e 'i2c-MKB0001, 0B05:4B42' -e 'i2c-313030304B544C49, 222A:5554' \
 	-e 'i2c-ASTH0001, 0B05:4543' -e 'i2c-3030443150435341, 093A:4F01' "$Q")"
-eq "0002: the evidence" 2 "$(grep -c -e '^The devices are slow, not dead' -e 'INTR_STAT 0, nothing$' "$Q")"
+eq "0002: the evidence" 2 "$(grep -c -e "^The devices answer; the SoC's I2C DMA doesn't\." -e 'INTR_STAT 0, nothing$' "$Q")"
 eq "0002: signed off" 1 "$(grep -c '^Signed-off-by: Brandon Sneed <brandon@redf.net>$' "$Q")"
 eq "0002: touches only i2c-hid-core.c" "drivers/hid/i2c-hid/i2c-hid-core.c" "$(sed -n 's|^+++ b/||p' "$Q")"
 fn() { sed -n "/^$1/,/^}\(;\)\?\$/p" "$C"; } # fn START: the function or table starting with START
