@@ -14,6 +14,7 @@ fails "base rejects empty" kernel_base_version ""
 eq "release" 7.3.0-n1x1 "$(kernel_release 7.3 1)"
 eq "release two digits" 7.3.5-n1x12 "$(kernel_release 7.3.5 12)"
 eq "release of a stable kernel" 7.3.6-n1x9 "$(kernel_release 7.3.6 9)"
+eq "release of revision 10" 7.3.6-n1x10 "$(kernel_release 7.3.6 10)"
 fails "release rejects revision 0" kernel_release 7.3 0
 fails "release rejects revision 01" kernel_release 7.3 01
 fails "release rejects revision x" kernel_release 7.3 x

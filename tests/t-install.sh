@@ -65,6 +65,9 @@ eq "n1x kernel packages" "linux-image-7.3.0-n1x1 linux-headers-7.3.0-n1x1 linux-
 eq "n1x kernel packages across kernel.org versions" "linux-image-7.3.0-n1x7 linux-headers-7.3.0-n1x7 linux-image-7.3.6-n1x9 linux-headers-7.3.6-n1x9" \
 	"$(printf '%s\n' 'ii linux-image-7.3.0-n1x7' 'ii linux-headers-7.3.0-n1x7' 'ii linux-image-7.3.6-n1x9' \
 		'ii linux-headers-7.3.6-n1x9' 'ii linux-image-7.3.6-1-generic' | n1x_kernel_pkgs | paste -sd' ')"
+eq "n1x kernel packages, n1x9 and n1x10" "linux-image-7.3.6-n1x9 linux-headers-7.3.6-n1x9 linux-image-7.3.6-n1x10 linux-headers-7.3.6-n1x10" \
+	"$(printf '%s\n' 'ii linux-image-7.3.6-n1x9' 'ii linux-headers-7.3.6-n1x9' 'ii linux-image-7.3.6-n1x10' \
+		'ii linux-headers-7.3.6-n1x10' | n1x_kernel_pkgs | paste -sd' ')"
 eq "n1x kernel packages of none" "" "$(printf 'ii bash\n' | n1x_kernel_pkgs)"
 
 # --- apt-get -s output -------------------------------------------------------------------------

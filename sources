@@ -35,7 +35,9 @@ BASE_CONFIG_FILE_SHA256=d93993d453eeb5aad943d7181b3bbc3b3f078088405c04a3a6511e84
 # 8: patches/ubuntu/0004 (s2idle on N1x laptops resumes for EC wakeups, not every EC event).
 #    That is PR #5, which 9 does not have.
 # 9: kernel.org 7.3.6 and Omarchy 7.3.6-24; 0001 dropped (7.3.6 has it), 0002 rebased.
-N1X_REVISION=9
+# 10: 0003's error paths (codes, one reset per transfer, DMA stopped before its buffers go
+#     back) and 0002's wakeup while a probe is deferred.
+N1X_REVISION=10
 
 # NVIDIA open kernel modules, built by our DKMS package with patches/nvidia.
 # Ubuntu's NVIDIA user space (nvidia-*-620) must be this upstream version; install.sh pins it.
@@ -55,4 +57,5 @@ NVIDIA_UBUNTU_VERSION=620.73.04-0ubuntu0.26.04.1
 # 8: no module change, rebuilt for N1X_REVISION 7.
 # 9: no module change, rebuilt for N1X_REVISION 8.
 # 10: no module change, rebuilt for N1X_REVISION 9.
-NVIDIA_N1X_REVISION=10
+# 11: no module change, rebuilt for N1X_REVISION 10.
+NVIDIA_N1X_REVISION=11

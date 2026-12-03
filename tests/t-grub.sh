@@ -75,6 +75,18 @@ eq "entry for 7.3.6-n1x9, not n1x90" "gnulinux-advanced-$U>gnulinux-7.3.6-n1x9-a
 eq "entry for 7.3.0-n1x7 next to 7.3.6" "gnulinux-advanced-$U>gnulinux-7.3.0-n1x7-advanced-$U" "$(grub_entry_id "$T/two.cfg" 7.3.0-n1x7)"
 fails "no entry for 7.3.6-n1x7" grub_entry_id "$T/two.cfg" 7.3.6-n1x7
 
+cat >"$T/ten.cfg" <<EOF
+submenu 'Advanced options for Ubuntu' \$menuentry_id_option 'gnulinux-advanced-$U' {
+	menuentry 'Ubuntu, with Linux 7.3.6-n1x10' \$menuentry_id_option 'gnulinux-7.3.6-n1x10-advanced-$U' {
+	}
+	menuentry 'Ubuntu, with Linux 7.3.6-n1x9' \$menuentry_id_option 'gnulinux-7.3.6-n1x9-advanced-$U' {
+	}
+}
+EOF
+eq "entry for 7.3.6-n1x10 next to n1x9" "gnulinux-advanced-$U>gnulinux-7.3.6-n1x10-advanced-$U" "$(grub_entry_id "$T/ten.cfg" 7.3.6-n1x10)"
+eq "entry for 7.3.6-n1x9 next to n1x10" "gnulinux-advanced-$U>gnulinux-7.3.6-n1x9-advanced-$U" "$(grub_entry_id "$T/ten.cfg" 7.3.6-n1x9)"
+fails "no entry for 7.3.6-n1x1, a prefix of n1x10" grub_entry_id "$T/ten.cfg" 7.3.6-n1x1
+
 # --- GRUB_DEFAULT (the fallback boot needs saved) ---------------------------------------------
 printf 'GRUB_DEFAULT=0\nGRUB_TIMEOUT=5\n' >"$T/gd0"
 cp "$T/gd0" "$T/gd0.before"
