@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * n1x-kernel-ubuntu - the MT8901's FIFO path: a read emptied while it runs (data late, in
- * pieces, never; the last bytes with TRANSAC_COMP; more bytes than asked), and a
- * write-then-read that must wait for the write's bytes to leave the FIFO first.
+ * pieces, never; the last bytes with TRANSAC_COMP; more bytes than asked), a read cut short
+ * (F1: -ETIMEDOUT, which 0002 retries), and a write-then-read that must wait for the write's
+ * bytes to leave the FIFO first.
  */
 
 static void fifo_case(const char *name, const char *shape, struct outcome o, int ret, const char *data)
@@ -44,6 +45,11 @@ static void cases_fifo(void)
 	fifo_case("no byte ever", "r40", (struct outcome){ HANG }, -ETIMEDOUT, "-");
 	fifo_case("stops after 20 bytes", "r40", (struct outcome){ HANG, 20 }, -ETIMEDOUT, "-");
 	fifo_case("stops one byte short", "r40", (struct outcome){ HANG, 39, .chunk = 1 }, -ETIMEDOUT, "-");
+	/* F1: TRANSAC_COMP before every byte came: a timeout, as on the DMA path */
+	fifo_case("TRANSAC_COMP 10 bytes short", "r40", (struct outcome){ SHORT, 30 }, -ETIMEDOUT, "-");
+	fifo_case("TRANSAC_COMP 1 byte short", "r17", (struct outcome){ SHORT, 16, .chunk = 1 }, -ETIMEDOUT, "-");
+	fifo_case("TRANSAC_COMP with nothing read", "r17", (struct outcome){ SHORT, 0 }, -ETIMEDOUT, "-");
+	fifo_case("write-then-read, TRANSAC_COMP short", "w2 r40", (struct outcome){ SHORT, 39 }, -ETIMEDOUT, "-");
 
 	/* Write-then-read: nothing is read before the write's bytes have left the FIFO */
 	fifo_case("write 16, read 40 in pieces", "w16 r40", (struct outcome){ OK, .chunk = 4, .delay = 3 }, 2, "ok");

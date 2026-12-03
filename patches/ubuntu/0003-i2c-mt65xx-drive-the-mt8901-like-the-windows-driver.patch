@@ -70,8 +70,8 @@ fixes the cross-controller DMA fault.
 
 Signed-off-by: Brandon Sneed <brandon@redf.net>
 ---
- drivers/i2c/busses/i2c-mt65xx.c | 238 ++++++++++++++++++++++++++++++++
- 1 file changed, 238 insertions(+)
+ drivers/i2c/busses/i2c-mt65xx.c | 239 ++++++++++++++++++++++++++++++++
+ 1 file changed, 239 insertions(+)
 
 diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 --- a/drivers/i2c/busses/i2c-mt65xx.c
@@ -131,7 +131,7 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  	.max_dma_support = 40,
  	/*
  	 * MT8901 I2C on firmware-managed platforms: the IP is clocked off
-@@ -1036,6 +1065,197 @@
+@@ -1036,6 +1065,198 @@
  		readl(i2c->pdmabase + OFFSET_RX_4G_MODE));
  }
  
@@ -293,7 +293,8 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +			dev_dbg(i2c->dev, "addr: %x, read %u of %u bytes\n",
 +				msgs->addr, got, rd->len);
 +			mtk_i2c_init_hw(i2c);
-+			return -EIO;
++			/* as when the RX DMA never finishes: the read timed out */
++			return -ETIMEDOUT;
 +		}
 +	} else if (rd) {
 +		for (i = 0; i < rd->len; i++)
@@ -329,7 +330,7 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
  			       int num, int left_num)
  {
-@@ -1052,6 +1272,12 @@
+@@ -1052,6 +1273,12 @@
  	dma_addr_t wpaddr = 0;
  	int ret;
  
@@ -342,7 +343,7 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  	i2c->irq_stat = 0;
  
  	if (i2c->auto_restart)
-@@ -1240,6 +1466,18 @@
+@@ -1240,6 +1467,18 @@
  	ret = wait_for_completion_timeout(&i2c->msg_complete,
  					  i2c->adap.timeout);
  

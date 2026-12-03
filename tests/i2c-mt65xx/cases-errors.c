@@ -34,6 +34,7 @@ static void cases_errors(void)
 	err_case(mt8901(), "FIFO read timeout", "r4", (struct outcome){ HANG }, -ETIMEDOUT);
 	err_case(mt8901(), "FIFO polled read timeout", "r40", (struct outcome){ HANG }, -ETIMEDOUT);
 	err_case(mt8901(), "FIFO write timeout", "w4", (struct outcome){ HANG }, -ETIMEDOUT);
+	err_case(mt8901(), "FIFO short read (F1)", "r40", (struct outcome){ SHORT, 1 }, -ETIMEDOUT);
 	err_case(mt8901(), "FIFO read NACK", "r4", (struct outcome){ NACK }, -ENXIO);
 	err_case(mt8901(), "FIFO polled read NACK", "r40", (struct outcome){ NACK }, -ENXIO);
 	err_case(mt8901(), "FIFO write NACK", "w4", (struct outcome){ NACK }, -ENXIO);
