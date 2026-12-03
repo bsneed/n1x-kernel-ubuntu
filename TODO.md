@@ -55,8 +55,11 @@ limitation into the README.
 - [x] **Move the base to 7.3.2 or newer and drop `patches/ubuntu/0001`** (2026-12-02, 7.3.6-n1x9).
   Omarchy's recipe moved to kernel.org 7.3.6 (7.3.6-24); 0001 is in it and is gone
   ([docs/mt7925-reset-panic.md](docs/mt7925-reset-panic.md#dropped-at-736-n1x9)).
-- [ ] **Test 7.3.6-n1x9 on rtx24** (built on spark1, not installed): keyboard and touchpad over
-  boots (0002 rebased, 0003 unchanged), Wi-Fi, USB4 dock, NVIDIA 620 DKMS, s2idle. The s2idle
+- [ ] **Test 7.3.6-n1x10 on rtx24** (built on spark1, not installed): keyboard and touchpad over
+  boots (0003's error paths and 0002's wakeup while deferred changed), Wi-Fi, USB4 dock, NVIDIA
+  620 DKMS, s2idle. 7.3.6-n1x9 (0002 rebased, 0003 unchanged) has been rtx24's daily kernel
+  since 2026-12-02, keyboard and touchpad working; the rest of this list is not recorded as
+  checked on it. The s2idle
   run should show each PCIe device that was runtime-suspended before it coming back after it:
   the USB4 dock's tunnelled devices (10GbE, its USB), Wi-Fi, the NVIDIA GPU and the SD reader.
   7.3.6 has "PM: suspend: Do not call suspend_ops->begin()/end() for s2idle", so PSCI's
@@ -72,11 +75,11 @@ limitation into the README.
   `sys_vendor` is exactly `ASUS` and `product_family` exactly `ProArt P16`. rtx24 matches: read
   on 2026-12-02 (BIOS H7607BA.305), `sys_vendor` `ASUS`, `product_family` `ProArt P16`,
   `product_name` `ProArt P16 H7607BA`, `board_name` `H7607BA`, NVMe Samsung PM9C1a
-  (144d:a80d). Still to check on n1x9: that s2idle shuts the drive down with no `nvme.quirks=`,
+  (144d:a80d). Still to check on n1x9 or n1x10: that s2idle shuts the drive down with no `nvme.quirks=`,
   and the power it draws asleep, as a figure of its own. There is none to compare it with:
   7.3.0-n1x7 drew about 6 W in lid-closed s2idle in late November 2026, but on BIOS
   H7607BA.300, which hid the deeper idle states; BIOS 305 exposes them, and no clean long
-  sleep-power figure for n1x7 on 305 is recorded here. n1x9 doesn't carry PR #5's
+  sleep-power figure for n1x7 on 305 is recorded here. n1x9 and n1x10 don't carry PR #5's
   `patches/ubuntu/0004`, so on BIOS 305 every s2idle ends 4-5 s in unless
   `gpiolib_acpi.ignore_wake=NVDA9221:00@20` is on the kernel command line: run this test with
   it, and wake the laptop with a key or the power button, since with it opening the lid doesn't.
@@ -117,7 +120,7 @@ limitation into the README.
   transfers through the FIFO never fail; Windows on the same firmware never shows it. What puts
   the SoC in that state is not known.
   `patches/ubuntu/0003` (7.3.0-n1x7) makes i2c-mt65xx reset the controller before every
-  transfer, as the Windows driver does, and send every read and every transfer that sends up to
+  transfer, as the Windows driver does, and send every read and every message that sends up to
   16 bytes through the FIFO with no DMA
   ([docs/i2c-mt65xx-windows-parity.md](docs/i2c-mt65xx-windows-parity.md)).
   `patches/ubuntu/0002` (since n1x5) stays under it: i2c-hid retries a failed probe or a bad
@@ -126,15 +129,27 @@ limitation into the README.
   On rtx24: n1x6, with only the short transfers off DMA, still hung about 15 long reads in 5
   minutes of a bad boot and left the keyboard dead; on that same boot the n1x7 driver ran 120
   long reads clean. n1x7's first boot and first suspend and resume were clean. Still to do:
-  - watch n1x7 and later (n1x9 has 0003 unchanged) over days of boots and lid closes; one
-    clean boot proves little here;
+  - watch n1x7 and later (n1x9 has 0003 unchanged, n1x10 changes only its error paths) over
+    days of boots and lid closes; one clean boot proves little here;
+  - 0003's error paths (a timeout, a short FIFO read, stopping the DMA channel before its
+    buffers go back) have never run on hardware, only against the fake controller in
+    `tests/t-i2c-mt65xx.sh`: look for `transfer timeout`, `read N of M bytes` and `DMA channel
+    still running after a reset` in a bad boot's dmesg (the first two at debug level);
+  - a FIFO read of up to 16 bytes doesn't check `FIFO_STAT`: if `TRANSAC_COMP` ever came with
+    fewer bytes in the FIFO it would read past them (not seen; the harness records it as a
+    known limit);
   - transfers that send more than 16 bytes still use DMA: see whether the FIFO can be fed
     during a write, and drop DMA altogether;
   - i2c-hid should reset a device after a failed read (a keyboard whose read was cut off
     stayed dead until it was rebound);
-  - reset the controller only before the first message of a repeated-start chain (i2c-hid
-    never sends a longer one), then report 0003 to linux-i2c and linux-mediatek, and 0002 to
-    linux-input;
+  - [x] reset the controller only before the first message of a repeated-start chain
+    (2026-12-03, 7.3.6-n1x10: once per transfer);
+  - report 0003 to linux-i2c and linux-mediatek, and 0002 to linux-input;
+  - 0002 sends no HID RESET before a retry until a valid HID descriptor has been read, since
+    the command register comes only from it: accept that, or hard-code the command registers
+    of the P16's four devices (open by decision, R1-02 of the PR #3 exit gate);
+  - while 0002 has a probe deferred the device has no `power/wakeup`, so a udev rule that
+    writes it at bind time gets an error and its setting is lost when the device comes up;
   - Windows' PEP writes a `SuspendMode` flag to firmware that Linux's port doesn't: untested,
     and the one lead left on the cause;
   - report the DMA fault to ASUS and NVIDIA;
