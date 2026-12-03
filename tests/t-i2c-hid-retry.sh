@@ -76,14 +76,16 @@ else
 	if [[ -x $IHR/harness ]]; then
 		eq "retry harness: runs to the end" 0 "$("$IHR/harness" >"$IHR/out" 2>&1; echo $?)"
 		ihr_n=0
-		while IFS=$'\t' read -r tag name want got; do
+		# Fields are separated by 0x1f: a tab is IFS whitespace, so an empty expected value would
+		# merge with its neighbours and swap expected and actual in a failure's message.
+		while IFS=$'\x1f' read -r tag name want got; do
 			case $tag in
 			CHECK) eq "retry: $name" "$want" "$got"; ihr_n=$((ihr_n + 1)) ;;
 			DONE) eq "retry harness: every check reported" "$name" "$ihr_n" ;;
 			*) eq "retry harness: only checks on stdout" "" "$tag $name $want $got" ;;
 			esac
 		done <"$IHR/out"
-		eq "retry harness: finished" 1 "$(grep -c '^DONE	' "$IHR/out")"
+		eq "retry harness: finished" 1 "$(grep -c $'^DONE\x1f' "$IHR/out")"
 		unset ihr_n
 	fi
 fi

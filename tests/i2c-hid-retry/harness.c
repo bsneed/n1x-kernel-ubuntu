@@ -15,13 +15,15 @@
  *   driver.h      the stock i2c-hid functions 0002 calls, faked, and the fake device
  *   core-funcs.h  extracted: 0002's functions, and the stock ones it changes or calls
  *   cases-*.c     the scenarios
- * Each check prints "CHECK<TAB>name<TAB>expected<TAB>actual"; the script compares them.
+ * Each check prints "CHECK<US>name<US>expected<US>actual" (US: the 0x1f separator, which
+ * unlike a tab doesn't merge with an empty field when read); the script compares them.
  */
 #include "stubs.h"
 #include "core-types.h"
 #include "driver.h"
 #include "core-funcs.h"
 
+#define US "\x1f"
 static struct i2c_adapter adapter;
 static struct i2c_client client;
 static struct i2chid_ops ops;
@@ -196,7 +198,7 @@ static int count_lines(const char *needle)
 static void check(const char *name, const char *expected, const char *actual)
 {
 	checks++;
-	printf("CHECK\t%s: %s\t%s\t%s\n", scenario, name, expected, actual);
+	printf("CHECK" US "%s: %s" US "%s" US "%s\n", scenario, name, expected, actual);
 }
 static void checki(const char *name, long expected, long actual)
 {
@@ -216,6 +218,6 @@ int main(void)
 	cases_probe();
 	cases_teardown();
 	cases_rdesc();
-	printf("DONE\t%d\n", checks);
+	printf("DONE" US "%d\n", checks);
 	return 0;
 }
