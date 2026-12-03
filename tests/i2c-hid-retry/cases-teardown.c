@@ -28,9 +28,9 @@ static void removes(void)
 {
 	static const char *const after[] = {
 		"state=NONE irq=free req=1 free=1 add=1 destroy=1 up=1 down=1 wake=on work=idle bufs=1/1 bad=",
-		"state=PENDING irq=free req=0 free=0 add=0 destroy=1 up=1 down=1 wake=off work=idle bufs=1/1 bad=",
+		"state=PENDING irq=free req=0 free=0 add=0 destroy=1 up=1 down=1 wake=none work=idle bufs=1/1 bad=",
 		"state=UP irq=free req=1 free=1 add=1 destroy=1 up=2 down=2 wake=on work=idle bufs=1/1 bad=",
-		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=1 up=2 down=2 wake=off work=idle bufs=1/1 bad=",
+		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=1 up=2 down=2 wake=none work=idle bufs=1/1 bad=",
 	};
 
 	for (int s = S_NONE; s <= S_GAVE_UP; s++) {
@@ -48,9 +48,9 @@ static void shutdowns(void)
 {
 	static const char *const after[] = {
 		"state=NONE irq=free req=1 free=1 add=1 destroy=0 up=1 down=0 wake=on work=idle bufs=1/0 bad=",
-		"state=PENDING irq=free req=0 free=0 add=0 destroy=0 up=1 down=1 wake=off work=idle bufs=1/0 bad=",
+		"state=PENDING irq=free req=0 free=0 add=0 destroy=0 up=1 down=1 wake=none work=idle bufs=1/0 bad=",
 		"state=UP irq=free req=1 free=1 add=1 destroy=0 up=2 down=1 wake=on work=idle bufs=1/0 bad=",
-		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=0 up=2 down=2 wake=off work=idle bufs=1/0 bad=",
+		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=0 up=2 down=2 wake=none work=idle bufs=1/0 bad=",
 	};
 
 	for (int s = S_NONE; s <= S_GAVE_UP; s++) {
@@ -91,15 +91,15 @@ static void system_sleep(void)
 {
 	static const char *const asleep[] = {
 		"state=NONE irq=disabled req=1 free=0 add=1 destroy=0 up=1 down=0 wake=on work=idle bufs=1/0 bad=",
-		"state=PENDING irq=free req=0 free=0 add=0 destroy=0 up=1 down=1 wake=off work=idle bufs=1/0 bad=",
+		"state=PENDING irq=free req=0 free=0 add=0 destroy=0 up=1 down=1 wake=none work=idle bufs=1/0 bad=",
 		"state=UP irq=disabled req=1 free=0 add=1 destroy=0 up=2 down=1 wake=on work=idle bufs=1/0 bad=",
-		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=0 up=2 down=2 wake=off work=idle bufs=1/0 bad=",
+		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=0 up=2 down=2 wake=none work=idle bufs=1/0 bad=",
 	};
 	static const char *const awake[] = {
 		"state=NONE irq=enabled req=1 free=0 add=1 destroy=0 up=1 down=0 wake=on work=idle bufs=1/0 bad=",
-		"state=PENDING irq=free req=0 free=0 add=0 destroy=0 up=1 down=1 wake=off work=queued bufs=1/0 bad=",
+		"state=PENDING irq=free req=0 free=0 add=0 destroy=0 up=1 down=1 wake=none work=queued bufs=1/0 bad=",
 		"state=UP irq=enabled req=1 free=0 add=1 destroy=0 up=2 down=1 wake=on work=idle bufs=1/0 bad=",
-		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=0 up=2 down=2 wake=off work=idle bufs=1/0 bad=",
+		"state=GAVE_UP irq=free req=0 free=0 add=0 destroy=0 up=2 down=2 wake=none work=idle bufs=1/0 bad=",
 	};
 	char want[160];
 
@@ -151,9 +151,10 @@ static void wakeups(void)
 	SCRIPT(W.desc, -ETIMEDOUT);
 	probe();
 	run_all();
-	check("up, wakeup off",
-	      "state=UP irq=enabled req=1 free=0 add=1 destroy=0 up=2 down=1 wake=off work=idle bufs=1/0 bad=", snap());
+	check("up, still not wakeup-capable",
+	      "state=UP irq=enabled req=1 free=0 add=1 destroy=0 up=2 down=1 wake=none work=idle bufs=1/0 bad=", snap());
 	checki("nothing enabled", 0, client.dev.wakeup_enables + client.dev.wakeup_disables);
+	checki("never made capable", 0, client.dev.capable_changes);
 
 	begin("gave up with wakeup enabled at probe");
 	SCRIPT(W.desc, -ETIMEDOUT, -EIO);

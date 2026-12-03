@@ -114,7 +114,7 @@ failure leaves a consistent 620 install that `--remove` can be run on again.
   NVIDIA modules from there.
 - **This kernel**: a new Omarchy pin or kernel.org version, a `patches/ubuntu` patch or a
   config change goes with `N1X_REVISION` raised in `sources`. Each revision is a new package
-  name (`linux-image-7.3.6-n1x9`), so it installs next to the previous one, as Ubuntu's
+  name (`linux-image-7.3.6-n1x10`), so it installs next to the previous one, as Ubuntu's
   kernels do. Installing it puts GRUB's default back on Ubuntu's `linux-nvidia` kernel (step 5)
   and boots the new one once; after a good boot, `sudo bash scripts/install.sh --default`.
 - **Old n1x kernels**: they stay installed, and every DKMS upgrade builds the NVIDIA modules

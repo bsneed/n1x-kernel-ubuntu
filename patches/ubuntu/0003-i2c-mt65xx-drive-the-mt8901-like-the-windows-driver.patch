@@ -35,11 +35,14 @@ What the Windows driver (nvi2c.sys, the same MediaTek IP driver
 lineage) does differently, from its disassembly, and what this patch
 does for mt8901_compat only:
 
-- reinit_per_xfer: reset the controller and its DMA channel before
-  every transfer (mtk_i2c_init_hw()), not only at probe, at resume and
-  after a timeout.
-- fifo_depth = 16: a transfer that sends up to 16 bytes goes through
-  the FIFO (OFFSET_DATA_PORT) with DMA off. nvi2c.sys does that for
+- reinit_per_xfer: reset the controller and its DMA channel
+  (mtk_i2c_init_hw()) before every transfer, not only at probe, at
+  resume and after a timeout. mtk_i2c_transfer() does it once, before
+  the first message: the messages of one transfer make a single
+  repeated-start chain on the bus, and a reset between two of them
+  would break it (a message sent again, or one with no STOP).
+- fifo_depth = 16: a message that sends up to 16 bytes goes through the
+  FIFO (OFFSET_DATA_PORT) with DMA off. nvi2c.sys does that for
   transfers of up to 16 bytes; this goes further and reads any length
   through the FIFO, because with only the short transfers off DMA
   (7.3.0-n1x6) the long reads still hung on the P16: 71-byte touchpad
@@ -48,21 +51,67 @@ does for mt8901_compat only:
   keyboard whose read was cut off stayed dead until it was reset. The
   controller holds the bus while its FIFO is full and goes on when
   there is room (seen in FIFO_STAT on the P16), so the driver empties
-  the FIFO while the read runs. Only a transfer that sends more than 16
-  bytes still uses DMA.
-- dma_rx_done_wait: after TRANSAC_COMP on a DMA read, wait up to 20 ms
-  for the RX channel to finish (its enable bit clear, or its RX
-  interrupt flag set) before the buffer is unmapped. If it never
-  finishes, the transfer fails with -ETIMEDOUT instead of handing back
-  a short buffer; 0002's probe retry then tries again.
+  the FIFO while the read runs. What still takes the DMA path: a
+  message that writes more than 16 bytes, alone or before a read, and
+  a zero-length message, alone or as either half of a write-then-read.
+  For a zero-length message i2c_get_dma_safe_msg_buf() gives no buffer,
+  so the transfer fails with -ENOMEM before any DMA starts, as it does
+  without this patch.
+- dma_rx_done_wait: after TRANSAC_COMP on a DMA read that wasn't
+  NACKed, poll the RX channel (its enable bit clear, or its RX
+  interrupt flag set) before the buffer is unmapped: 1000 polls of
+  usleep_range(20, 30), so at least 20 ms and about 30 ms plus
+  scheduling delays. If it never finishes, the transfer times out
+  (-ETIMEDOUT) instead of handing back a short buffer; 0002's probe
+  retry then tries again.
+- stop_dma_before_unmap: when a DMA transfer times out (no
+  TRANSAC_COMP within the adapter's 2 s, or the RX channel above never
+  finishing), stop the channel before its buffers are unmapped and
+  handed back, not after. Stock unmaps first, frees the bounce buffer
+  of a client without I2C_M_DMA_SAFE, and only then resets the
+  channel, and dma_rx_done_wait gives up on a channel it has just
+  found busy: a write the channel still owes, or one the reset
+  completes, would land on an unmapped IOVA or in freed memory. mtk_i2c_stop_dma() first does the warm reset the
+  multi-message path already uses (HANDSHAKE_RST | WARM_RST, which
+  lets the channel finish the burst it has started and stop, and
+  clears WARM_RST when it has), polls for that up to 100 times
+  usleep_range(10, 20), then mtk_i2c_init_hw(), whose hard reset is
+  what stock does after a timeout. Only if the channel's enable bit
+  then reads clear, the test dma_rx_done_wait uses, are the buffers
+  unmapped and handed back. If it still reads set, they are left
+  mapped and allocated, and the driver says so: a leak, not a write
+  into memory someone else owns (a client with I2C_M_DMA_SAFE, such
+  as i2c-hid, gets its own buffer back regardless). Nothing in the vendor driver does
+  this; nvi2c.sys resets before each transfer and has no timeout path.
+  A NACKed transfer keeps stock's order: no byte is read, so the RX
+  channel has nothing to write.
 
-The other compatibles are untouched: their flags are 0.
+The error codes a transfer on the MT8901 can return, against
+Documentation/i2c/fault-codes.rst and 0002's retryable set
+(-ETIMEDOUT, -ENXIO, -EBADMSG):
+  -ETIMEDOUT  no TRANSAC_COMP within the adapter's timeout, on either
+              path; a FIFO read that completes with bytes missing; a
+              DMA read whose channel never finishes. "An operation
+              took too much time, and was aborted": retried by 0002.
+  -ENXIO      ACKERR or HS_NACKERR on the FIFO path, as stock returns
+              it on the DMA path (for a NACKed address and, as stock,
+              a NACKed data byte): retried by 0002.
+  -ENOMEM     a zero-length message, or a failed DMA mapping, as
+              stock.
+No other code is new: the FIFO path returns nothing else, and an
+arbitration loss is not reported, by stock or by this patch.
+
+The other compatibles are untouched: their flags are 0, and they keep
+stock's order on a timeout, which has the same hazard; changing it
+there is for upstream, with their hardware to test it on.
 
 With this, on a boot where DMA reads were hanging (1 in 10 1342-byte
 report descriptor reads on i2c-4, checked in the same minute), 60 such
 reads and 60 144-byte reads on i2c-2 at the same time ran clean, and
 all four devices bound. It is a mitigation: what puts the SoC into that state is not known, and 0002
-stays as the net under it.
+stays as the net under it. The error paths above (timeouts, a short
+FIFO read, the channel stop) have not been seen on hardware; they are
+tested in user space against a fake controller (tests/i2c-mt65xx).
 
 Drop it when upstream i2c-mt65xx does this for the MT8901 itself (then
 build.sh's patch -N fails on it), or when NVIDIA or ASUS firmware
@@ -70,13 +119,13 @@ fixes the cross-controller DMA fault.
 
 Signed-off-by: Brandon Sneed <brandon@redf.net>
 ---
- drivers/i2c/busses/i2c-mt65xx.c | 238 ++++++++++++++++++++++++++++++++
- 1 file changed, 238 insertions(+)
+ drivers/i2c/busses/i2c-mt65xx.c | 299 +++++++++++++++++++++++++++++++-
+ 1 file changed, 298 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 --- a/drivers/i2c/busses/i2c-mt65xx.c
 +++ b/drivers/i2c/busses/i2c-mt65xx.c
-@@ -62,11 +62,20 @@
+@@ -62,11 +62,22 @@
  #define I2C_DMA_DIR_CHANGE		0x0200
  #define I2C_DMA_START_EN		0x0001
  #define I2C_DMA_INT_FLAG_NONE		0x0000
@@ -91,20 +140,22 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +#define I2C_FIFO_STAT_RD_PTR_SHIFT	10
 +#define I2C_FIFO_STAT_RD_PTR_MASK	0x001f
 +
-+/* How long the RX DMA may lag behind TRANSAC_COMP: polls of 20-30 us, 20 ms in all */
++/* How long the RX DMA may lag behind TRANSAC_COMP: polls of 20-30 us, at least 20 ms */
 +#define I2C_DMA_RX_DONE_POLLS		1000
++/* How long a warm reset may take to stop the DMA channel: polls of 10-20 us, at least 1 ms */
++#define I2C_DMA_STOP_POLLS		100
 +
  #define MAX_SAMPLE_CNT_DIV		8
  #define MAX_STEP_CNT_DIV		64
  #define MAX_CLOCK_DIV_8BITS		256
-@@ -271,6 +280,23 @@
+@@ -271,6 +282,30 @@
  	unsigned char dma_sync: 1;
  	unsigned char ltiming_adjust: 1;
  	unsigned char apdma_sync: 1;
 +	/*
 +	 * Reset the controller and its DMA channel before every transfer,
 +	 * as the vendor's Windows driver does, instead of only at probe,
-+	 * at resume and after a timeout.
++	 * at resume and after a timeout: once, before its first message.
 +	 */
 +	unsigned char reinit_per_xfer: 1;
 +	/*
@@ -113,31 +164,42 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +	 */
 +	unsigned char dma_rx_done_wait: 1;
 +	/*
-+	 * Transfers that send up to this many bytes go through the
++	 * After a transfer that timed out, stop the DMA channel before its
++	 * buffers are unmapped and handed back, not after: a write the
++	 * channel still owes must not land in memory that is no longer ours.
++	 */
++	unsigned char stop_dma_before_unmap: 1;
++	/*
++	 * Messages that send up to this many bytes go through the
 +	 * controller's FIFO with no DMA, whatever they read: the driver
-+	 * empties the FIFO while a read runs. 0: always use DMA.
++	 * empties the FIFO while a read runs. Zero-length messages still
++	 * take the DMA path (mtk_i2c_fits_fifo()). 0: always use DMA.
 +	 */
 +	unsigned char fifo_depth;
  	unsigned char max_dma_support;
  	/*
  	 * Parent clock rate to use when the platform does not expose a
-@@ -548,6 +574,9 @@
+@@ -548,6 +583,10 @@
  	.dma_sync = 0,
  	.ltiming_adjust = 1,
  	.apdma_sync = 1,
 +	.reinit_per_xfer = 1,
 +	.dma_rx_done_wait = 1,
++	.stop_dma_before_unmap = 1,
 +	.fifo_depth = 16,
  	.max_dma_support = 40,
  	/*
  	 * MT8901 I2C on firmware-managed platforms: the IP is clocked off
-@@ -1036,6 +1065,197 @@
+@@ -1036,6 +1075,226 @@
  		readl(i2c->pdmabase + OFFSET_RX_4G_MODE));
  }
  
 +/*
 + * A transfer that sends up to fifo_depth bytes goes through the controller's
-+ * FIFO: no DMA channel takes part. A read can be of any length.
++ * FIFO: no DMA channel takes part. A read can be of any length. What is left
++ * takes the DMA path: a write of more than fifo_depth bytes (alone or before
++ * a read), and a zero-length message (alone, or either half of a
++ * write-then-read), for which i2c_get_dma_safe_msg_buf() gives no buffer.
 + */
 +static bool mtk_i2c_fits_fifo(struct mtk_i2c *i2c, struct i2c_msg *msgs)
 +{
@@ -293,7 +355,8 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +			dev_dbg(i2c->dev, "addr: %x, read %u of %u bytes\n",
 +				msgs->addr, got, rd->len);
 +			mtk_i2c_init_hw(i2c);
-+			return -EIO;
++			/* as when the RX DMA never finishes: the read timed out */
++			return -ETIMEDOUT;
 +		}
 +	} else if (rd) {
 +		for (i = 0; i < rd->len; i++)
@@ -326,23 +389,45 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
 +	return false;
 +}
 +
++/*
++ * Stop the DMA channel and reset the controller after a transfer that timed
++ * out, before the channel's buffers are unmapped and handed back. A warm reset
++ * lets the channel finish the write it has started and stop, and it clears
++ * WARM_RST when it has: the test the multi-message reset in
++ * mtk_i2c_do_transfer() uses. mtk_i2c_init_hw() then does what it does after
++ * any timeout, the hard reset of the channel included. True if the channel's
++ * enable bit is clear after that, as mtk_i2c_rx_dma_done() reads it.
++ */
++static bool mtk_i2c_stop_dma(struct mtk_i2c *i2c)
++{
++	unsigned int i;
++
++	writel(I2C_DMA_HANDSHAKE_RST | I2C_DMA_WARM_RST,
++	       i2c->pdmabase + OFFSET_RST);
++	for (i = 0; i < I2C_DMA_STOP_POLLS; i++) {
++		if (!(readl(i2c->pdmabase + OFFSET_RST) & I2C_DMA_WARM_RST))
++			break;
++		usleep_range(10, 20);
++	}
++	mtk_i2c_init_hw(i2c);
++
++	return !(readl(i2c->pdmabase + OFFSET_EN) & I2C_DMA_START_EN);
++}
++
  static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
  			       int num, int left_num)
  {
-@@ -1052,6 +1272,12 @@
+@@ -1052,6 +1311,9 @@
  	dma_addr_t wpaddr = 0;
  	int ret;
  
-+	if (i2c->dev_comp->reinit_per_xfer)
-+		mtk_i2c_init_hw(i2c);
-+
 +	if (mtk_i2c_fits_fifo(i2c, msgs))
 +		return mtk_i2c_do_transfer_fifo(i2c, msgs, num, left_num);
 +
  	i2c->irq_stat = 0;
  
  	if (i2c->auto_restart)
-@@ -1240,6 +1466,18 @@
+@@ -1240,10 +1502,36 @@
  	ret = wait_for_completion_timeout(&i2c->msg_complete,
  					  i2c->adap.timeout);
  
@@ -361,6 +446,56 @@ diff --git a/drivers/i2c/busses/i2c-mt65xx.c b/drivers/i2c/busses/i2c-mt65xx.c
  	/* Clear interrupt mask */
  	mtk_i2c_writew(i2c, ~(restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
  			    I2C_ARB_LOST | I2C_TRANSAC_COMP), OFFSET_INTR_MASK);
+ 
++	/*
++	 * A timeout can leave the channel owing a write: stop it before its
++	 * buffers go back. If it doesn't stop, keep them mapped and allocated.
++	 */
++	if (ret == 0 && i2c->dev_comp->stop_dma_before_unmap) {
++		dev_dbg(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
++		i2c_dump_register(i2c);
++		if (!mtk_i2c_stop_dma(i2c)) {
++			dev_err(i2c->dev, "addr: %x, DMA channel still running after a reset, its buffers leak\n",
++				msgs->addr);
++			return -ETIMEDOUT;
++		}
++	}
++
+ 	if (i2c->op == I2C_MASTER_WR) {
+ 		dma_unmap_single(i2c->dev, wpaddr,
+ 				 msgs->len, DMA_TO_DEVICE);
+@@ -1265,6 +1553,8 @@
+ 	}
+ 
+ 	if (ret == 0) {
++		if (i2c->dev_comp->stop_dma_before_unmap)
++			return -ETIMEDOUT;
+ 		dev_dbg(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
+ 		i2c_dump_register(i2c);
+ 		mtk_i2c_init_hw(i2c);
+@@ -1318,6 +1608,13 @@
+ 	else
+ 		i2c->ignore_restart_irq = false;
+ 
++	/*
++	 * Once per transfer: a reset between its messages would break the
++	 * repeated-start chain they make on the bus.
++	 */
++	if (i2c->dev_comp->reinit_per_xfer)
++		mtk_i2c_init_hw(i2c);
++
+ 	while (left_num--) {
+ 		if (!msgs->buf) {
+ 			dev_dbg(i2c->dev, "data buffer is NULL.\n");
+@@ -1336,7 +1633,7 @@
+ 			left_num--;
+ 		}
+ 
+-		/* always use DMA mode. */
++		/* DMA mode, but for what mtk_i2c_fits_fifo() sends through the FIFO */
+ 		ret = mtk_i2c_do_transfer(i2c, msgs, num, left_num);
+ 		if (ret < 0)
+ 			goto err_exit;
 -- 
 2.50.1
 

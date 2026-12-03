@@ -56,7 +56,7 @@ static void rdesc_retry(void)
 	SCRIPT(W.rdesc, RD_CUT);
 	checki("probe returns 0", 0, probe());
 	check("deferred, its IRQ freed, the hid not added",
-	      "state=PENDING irq=free req=1 free=1 add=0 destroy=0 up=1 down=1 wake=off work=queued bufs=1/0 bad=", snap());
+	      "state=PENDING irq=free req=1 free=1 add=0 destroy=0 up=1 down=1 wake=none work=queued bufs=1/0 bad=", snap());
 	checki("the bad descriptor not kept", 1, ih()->hid->dev_rdesc == NULL);
 	check("logged", REJECTED_LOG "|err: can't add hid device: -74|"
 	      "info: probe failed (-74), retrying every 5 s for up to 300 s|", W.log);
@@ -116,7 +116,7 @@ static void rdesc_retry(void)
 		}
 		checki("60 retries", 60, run_all());
 		check("gave up, nothing held",
-		      "state=GAVE_UP irq=free req=61 free=61 add=0 destroy=0 up=61 down=61 wake=off work=idle bufs=1/0 bad=",
+		      "state=GAVE_UP irq=free req=61 free=61 add=0 destroy=0 up=61 down=61 wake=none work=idle bufs=1/0 bad=",
 		      snap());
 		checki("no driver bound", 0, W.bound);
 		check("logged", "warn: giving up after 60 probe retries in 300100 ms: -74", log_find("giving up"));
@@ -125,7 +125,7 @@ static void rdesc_retry(void)
 		/* The recovery by hand: unbind (remove), then bind (probe) */
 		do_remove();
 		check("unbind releases everything once",
-		      "state=GAVE_UP irq=free req=61 free=61 add=0 destroy=1 up=61 down=61 wake=off work=idle bufs=1/1 bad=",
+		      "state=GAVE_UP irq=free req=61 free=61 add=0 destroy=1 up=61 down=61 wake=none work=idle bufs=1/1 bad=",
 		      snap());
 		W.rdesc.dflt = RD_VALID;
 		checki("bind probes again", 0, probe());

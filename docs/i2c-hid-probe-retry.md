@@ -5,7 +5,7 @@ It is in kernel 7.3.0-n1x5 and later. **Since 7.3.0-n1x7 it is the safety net, n
 the failures come from the SoC's I2C DMA, not from slow devices, and `patches/ubuntu/0003`
 takes DMA out of the reads ([i2c-mt65xx-windows-parity.md](i2c-mt65xx-windows-parity.md)).
 Where this document says the devices are "slow" or "answer late", read "the controller's DMA
-hung or cut the transfer short"; 0002's header still has the old wording. 0002 stays for the
+hung or cut the transfer short"; 0002's header and comments say so since 7.3.6-n1x10. 0002 stays for the
 transfers that can still fail, and on n1x6 it did bring back a touchpad whose probe timed out.
 
 **Status of 0002 itself:** built and tested off the hardware (it compiles with
@@ -62,9 +62,11 @@ on the P16 is exactly `ASUS`, and `product_name` containing `H7607BA`), a probe 
   descriptor read that registering the HID device does. Any other error fails the probe as
   before. Other machines, and panel-follower touchscreens, behave exactly as stock.
 - Probe returns 0, so the device stays bound to `i2c_hid_acpi`, but with nothing set up: its
-  IRQ freed, the HID device not added, the device powered down, and its wakeup disabled (stock
-  leaves a device whose probe failed with no wakeup either; with it enabled, its wake IRQ would
-  be armed at every suspend with nothing to handle it).
+  IRQ freed, the HID device not added, the device powered down, and the device not
+  wakeup-capable: its wakeup disabled and its capability taken away, so `power/wakeup` is gone
+  until it is up (stock leaves a device whose probe failed with no wakeup either). Before
+  7.3.6-n1x10 only the wakeup was disabled, so writing `enabled` to `power/wakeup` while the
+  probe was deferred armed a wake IRQ at the next suspend with nothing to handle it.
 - A delayed work (on the freezable system workqueue, so it never blocks probe or boot) then
   does what probe does: power up, a HID RESET (see below), check the address, fetch the
   descriptor, request the IRQ, add the HID device. The first retry starts 5 s after the
@@ -75,7 +77,11 @@ on the P16 is exactly `ASUS`, and `product_name` containing `H7607BA`), a probe 
   command register it is sent to comes from that descriptor. In the usual failure, where the
   descriptor fetch itself times out, no RESET is sent until a fetch has worked, and a retry
   starts straight at the address check; the ACPI tables give no other way to find the register.
-- A retry that brings the device up enables its wakeup again, if it was enabled.
+- A retry that brings the device up gives back what probe found: the capability, if it had
+  it, and the wakeup, if it was enabled. A write to `power/wakeup` while the probe is deferred
+  fails (`-EINVAL`, as for any device that can't wake), so a udev rule that sets it at bind
+  time gets an error then, and its setting is not applied when the device comes up. Remove,
+  shutdown and a give-up leave the device not wakeup-capable, as after stock's failed probe.
 - A device can also answer before it is ready, with a report descriptor that is cut short or
   zeros. Stock `hid_add_device()` adds the HID device anyway: it doesn't parse the descriptor,
   the driver's probe does (`hid_open_report()`), and that probe's failure doesn't reach
@@ -186,7 +192,8 @@ brought it up cleanly 5.4 s after that. Hence the report descriptor check above.
 
 ## Still to do
 
-- Watch boots of 7.3.0-n1x7 and later (7.3.6-n1x9 carries 0002 rebased and 0003 unchanged)
+- Watch boots of 7.3.0-n1x7 and later (7.3.6-n1x9 carries 0002 rebased and 0003 unchanged;
+  7.3.6-n1x10 changes only their error paths and the wakeup above)
   on the P16 for the log lines above. With 0003 a retry should be rare; each one is a transfer
   that still failed and is worth a look.
 - After a failed read, reset the device. On n1x6 a keyboard whose read was cut off stayed dead,

@@ -20,10 +20,15 @@ It happens on cold boots and on restarts, on battery and on the
 charger, so nothing at shutdown causes it. None of Omarchy's patches
 (7.3.6-24) touch i2c-hid-core.c.
 
-The devices are slow, not dead: binding i2c_hid_acpi to them by hand
-2-3 minutes later brought back the keyboard, the touchscreen and the
-touchpad, and the ASUS device on a later try. I2C traces of the
-failures show the controller stalled mid-transfer (INTR_STAT 0, nothing
+The devices answer; the SoC's I2C DMA doesn't. On a bad boot it hangs
+transfers or cuts reads short for as long as the SoC stays in that
+state, which can last minutes or fade within the boot
+(docs/i2c-mt65xx-windows-parity.md; 0003 keeps reads off that DMA, and
+this patch is the net under it). So binding i2c_hid_acpi to them by
+hand 2-3 minutes later brought back the keyboard, the touchscreen and
+the touchpad, and the ASUS device on a later try, which first read as
+devices that were slow, not dead. I2C traces of the failures show the
+controller stalled mid-transfer (INTR_STAT 0, nothing
 received), and an immediate retry of a stalled command often works.
 
 So on a machine in a DMI table that holds only the P16 H7607BA
@@ -32,8 +37,9 @@ probe that fails with -ETIMEDOUT or -ENXIO (in the address check, the
 HID descriptor fetch, or the power-up, reset and report descriptor read
 of registering the hid), or reads a report descriptor that is cut short
 or garbage (below), does not fail: probe returns 0 with the IRQ
-freed, the hid not added, the device powered down and its wakeup
-disabled (nothing would handle its wake IRQ), and a delayed work on
+freed, the hid not added, the device powered down and no longer
+wakeup-capable (nothing would handle its wake IRQ; as after a failed
+probe, power/wakeup goes, so nothing can arm it), and a delayed work on
 system_freezable_wq repeats what probe does. The first retry starts
 5 s after the failure, each next one 5 s after the previous one
 started (right after it, if it took longer), and none starts later
@@ -41,7 +47,8 @@ than 300 s after the failure. A retry sends a HID RESET first only if
 an earlier attempt read a valid HID descriptor, because the command
 register comes from it: while every descriptor fetch fails, as in the
 usual failure, no RESET is sent. A retry that brings the device up
-enables its wakeup again if it was enabled. It logs:
+makes it wakeup-capable again if it was, and enables its wakeup if it
+was enabled. It logs:
   probe failed (%d), retrying every 5 s for up to 300 s
   probe retry N succeeded, M ms after the probe failed
   giving up after N probe retries in M ms: %d
@@ -92,15 +99,16 @@ A device that gave up stays bound to its driver with no hid: to try
 again by hand, unbind it and bind it (a plain bind gets -EBUSY).
 
 Drop it when upstream i2c-hid retries such probes itself (then build.sh's
-patch -N fails on it), or when ASUS firmware answers in time at boot.
+patch -N fails on it), or when NVIDIA or ASUS firmware fixes the SoC's
+I2C DMA fault that 0003 works around.
 
 Signed-off-by: Brandon Sneed <brandon@redf.net>
 ---
- drivers/hid/i2c-hid/i2c-hid-core.c | 307 ++++++++++++++++++++++++++++-
- 1 file changed, 304 insertions(+), 3 deletions(-)
+ drivers/hid/i2c-hid/i2c-hid-core.c | 315 ++++++++++++++++++++++++++++-
+ 1 file changed, 312 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/hid/i2c-hid/i2c-hid-core.c b/drivers/hid/i2c-hid/i2c-hid-core.c
-index a8a9854..1e10181 100644
+index a8a9854..9411bfd 100644
 --- a/drivers/hid/i2c-hid/i2c-hid-core.c
 +++ b/drivers/hid/i2c-hid/i2c-hid-core.c
 @@ -24,6 +24,7 @@
@@ -137,7 +145,7 @@ index a8a9854..1e10181 100644
  #define i2c_hid_dbg(ihid, ...) dev_dbg(&(ihid)->client->dev, __VA_ARGS__)
  
  struct i2c_hid_desc {
-@@ -115,6 +128,15 @@ struct i2c_hid {
+@@ -115,6 +128,16 @@ struct i2c_hid {
  	struct work_struct	panel_follower_work;
  	bool			is_panel_follower;
  	bool			panel_follower_work_finished;
@@ -148,12 +156,13 @@ index a8a9854..1e10181 100644
 +	unsigned long		probe_retry_start;	/* jiffies of the failure */
 +	unsigned long		probe_retry_next;	/* jiffies of the next retry */
 +	unsigned int		probe_retry_count;
++	bool			probe_retry_capable;	/* was wakeup-capable */
 +	bool			probe_retry_wakeup;	/* wakeup was enabled */
 +	__le16			reset_cmd_reg;	/* from the last valid descriptor */
  };
  
  static const struct i2c_hid_quirks {
-@@ -158,6 +180,76 @@ static const struct i2c_hid_quirks {
+@@ -158,6 +181,76 @@ static const struct i2c_hid_quirks {
  	{ 0, 0 }
  };
  
@@ -162,10 +171,10 @@ index a8a9854..1e10181 100644
 + * report descriptor that i2c_hid_probe_retry_check_rdesc() rejects (-EBADMSG),
 + * is retried in the background instead of failing for good.
 + *
-+ * ASUS ProArt P16 H7607BA: its I2C HID devices (keyboard, touchpad,
-+ * touchscreen, ASUS HID device) sometimes don't answer for the first minutes
-+ * after power-up, on cold boots and restarts alike, and the I2C controller
-+ * times out. They answer later.
++ * ASUS ProArt P16 H7607BA: on some boots, cold and warm alike, the SoC's I2C
++ * DMA hangs transfers to its I2C HID devices (keyboard, touchpad,
++ * touchscreen, ASUS HID device) or cuts their reads short, for as long as the
++ * SoC stays in that state. The devices answer; the transfers fail.
 + */
 +static const struct dmi_system_id i2c_hid_probe_retry_dmi[] = {
 +	{
@@ -230,7 +239,7 @@ index a8a9854..1e10181 100644
  /*
   * i2c_hid_lookup_quirk: return any quirks associated with a I2C HID device
   * @idVendor: the 16-bit vendor ID
-@@ -803,6 +895,18 @@ static int i2c_hid_parse(struct hid_device *hid)
+@@ -803,6 +896,18 @@ static int i2c_hid_parse(struct hid_device *hid)
  
  	i2c_hid_dbg(ihid, "Report Descriptor: %*ph\n", rsize, rdesc);
  
@@ -249,7 +258,7 @@ index a8a9854..1e10181 100644
  	ret = hid_parse_report(hid, rdesc, rsize);
  	if (ret)
  		dbg_hid("parsing report descriptor failed\n");
-@@ -919,7 +1023,7 @@ static int i2c_hid_fetch_hid_descriptor(struct i2c_hid *ihid)
+@@ -919,7 +1024,7 @@ static int i2c_hid_fetch_hid_descriptor(struct i2c_hid *ihid)
  			dev_err(&ihid->client->dev,
  				"failed to fetch HID descriptor: %d\n",
  				error);
@@ -258,7 +267,7 @@ index a8a9854..1e10181 100644
  		}
  	}
  
-@@ -1075,6 +1179,7 @@ static int __i2c_hid_core_probe(struct i2c_hid *ihid)
+@@ -1075,6 +1180,7 @@ static int __i2c_hid_core_probe(struct i2c_hid *ihid)
  	strscpy(hid->phys, dev_name(&client->dev), sizeof(hid->phys));
  
  	ihid->quirks = i2c_hid_lookup_quirk(hid->vendor, hid->product);
@@ -266,7 +275,7 @@ index a8a9854..1e10181 100644
  
  	return 0;
  }
-@@ -1227,6 +1332,183 @@ static int i2c_hid_core_register_panel_follower(struct i2c_hid *ihid)
+@@ -1227,6 +1333,190 @@ static int i2c_hid_core_register_panel_follower(struct i2c_hid *ihid)
  	return 0;
  }
  
@@ -374,6 +383,8 @@ index a8a9854..1e10181 100644
 +	}
 +
 +	if (!ret) {
++		if (ihid->probe_retry_capable)
++			device_set_wakeup_capable(dev, true);
 +		if (ihid->probe_retry_wakeup)
 +			device_wakeup_enable(dev);
 +		dev_info(dev, "probe retry %u succeeded, %u ms after the probe failed\n",
@@ -437,10 +448,15 @@ index a8a9854..1e10181 100644
 +	ihid->probe_retry_start = jiffies;
 +	ihid->probe_retry_next = ihid->probe_retry_start +
 +		msecs_to_jiffies(I2C_HID_PROBE_RETRY_INTERVAL_MS);
-+	/* Until a retry brings it up, nothing would handle its wake IRQ */
++	/*
++	 * Until a retry brings it up, nothing would handle its wake IRQ: take
++	 * its wakeup away, as a failed probe does, so that power/wakeup goes
++	 * and can't arm it meanwhile. Both calls do nothing if it can't wake.
++	 */
++	ihid->probe_retry_capable = device_can_wakeup(dev);
 +	ihid->probe_retry_wakeup = device_may_wakeup(dev);
-+	if (ihid->probe_retry_wakeup)
-+		device_wakeup_disable(dev);
++	device_wakeup_disable(dev);
++	device_set_wakeup_capable(dev, false);
 +	ihid->probe_retry_state = I2C_HID_PROBE_RETRY_PENDING;
 +	i2c_hid_probe_retry_queue(ihid);
 +
@@ -450,7 +466,7 @@ index a8a9854..1e10181 100644
  int i2c_hid_core_probe(struct i2c_client *client, struct i2chid_ops *ops,
  		       u16 hid_descriptor_address, u32 quirks)
  {
-@@ -1259,11 +1541,14 @@ int i2c_hid_core_probe(struct i2c_client *client, struct i2chid_ops *ops,
+@@ -1259,11 +1549,14 @@ int i2c_hid_core_probe(struct i2c_client *client, struct i2chid_ops *ops,
  	ihid->client = client;
  	ihid->wHIDDescRegister = cpu_to_le16(hid_descriptor_address);
  	ihid->is_panel_follower = drm_is_panel_follower(&client->dev);
@@ -465,7 +481,7 @@ index a8a9854..1e10181 100644
  
  	/* we need to allocate the command buffer without knowing the maximum
  	 * size of the reports. Let's use HID_MIN_BUFFER_SIZE, then we do the
-@@ -1321,6 +1606,8 @@ err_power_down:
+@@ -1321,6 +1614,8 @@ err_power_down:
  	if (!ihid->is_panel_follower)
  		i2c_hid_core_power_down(ihid);
  err_destroy_device:
@@ -474,7 +490,7 @@ index a8a9854..1e10181 100644
  	hid_destroy_device(hid);
  err_free_buffers:
  	i2c_hid_free_buffers(ihid);
-@@ -1333,6 +1620,7 @@ void i2c_hid_core_remove(struct i2c_client *client)
+@@ -1333,6 +1628,7 @@ void i2c_hid_core_remove(struct i2c_client *client)
  {
  	struct i2c_hid *ihid = i2c_get_clientdata(client);
  	struct hid_device *hid;
@@ -482,7 +498,7 @@ index a8a9854..1e10181 100644
  
  	/*
  	 * If we're a follower, the act of unfollowing will cause us to be
-@@ -1340,13 +1628,14 @@ void i2c_hid_core_remove(struct i2c_client *client)
+@@ -1340,13 +1636,14 @@ void i2c_hid_core_remove(struct i2c_client *client)
  	 */
  	if (ihid->is_panel_follower)
  		drm_panel_remove_follower(&ihid->panel_follower);
@@ -499,7 +515,7 @@ index a8a9854..1e10181 100644
  
  	if (ihid->bufsize)
  		i2c_hid_free_buffers(ihid);
-@@ -1357,6 +1646,9 @@ void i2c_hid_core_shutdown(struct i2c_client *client)
+@@ -1357,6 +1654,9 @@ void i2c_hid_core_shutdown(struct i2c_client *client)
  {
  	struct i2c_hid *ihid = i2c_get_clientdata(client);
  
@@ -509,7 +525,7 @@ index a8a9854..1e10181 100644
  	/*
  	 * Like in i2c_hid_core_remove(): if we're a follower, the act of
  	 * unfollowing will cause us to be powered down. Otherwise we need to
-@@ -1381,6 +1673,9 @@ static int i2c_hid_core_pm_suspend(struct device *dev)
+@@ -1381,6 +1681,9 @@ static int i2c_hid_core_pm_suspend(struct device *dev)
  	if (ihid->is_panel_follower)
  		return 0;
  
@@ -519,7 +535,7 @@ index a8a9854..1e10181 100644
  	return i2c_hid_core_suspend(ihid, false);
  }
  
-@@ -1392,6 +1687,9 @@ static int i2c_hid_core_pm_resume(struct device *dev)
+@@ -1392,6 +1695,9 @@ static int i2c_hid_core_pm_resume(struct device *dev)
  	if (ihid->is_panel_follower)
  		return 0;
  
@@ -529,7 +545,7 @@ index a8a9854..1e10181 100644
  	return i2c_hid_core_resume(ihid);
  }
  
-@@ -1403,6 +1701,9 @@ static int i2c_hid_core_pm_restore(struct device *dev)
+@@ -1403,6 +1709,9 @@ static int i2c_hid_core_pm_restore(struct device *dev)
  	if (ihid->is_panel_follower)
  		return 0;
  

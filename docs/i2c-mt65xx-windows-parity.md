@@ -1,17 +1,20 @@
 # i2c-mt65xx on the MT8901, driven like Windows drives it (patches/ubuntu/0003)
 
 What `patches/ubuntu/0003` changes in the P16's I2C controller driver, why, and what is and
-isn't known. It is in kernel 7.3.0-n1x7 and later (unchanged in 7.3.6-n1x9). **Status:** the
-same code, as an out-of-tree module on 7.3.0-n1x6, bound all four HID devices on a P16 boot
-where DMA reads were hanging and ran the stress below clean. As part of a packaged kernel it is
-not validated over boots yet.
+isn't known. It is in kernel 7.3.0-n1x7 and later (unchanged in 7.3.6-n1x9; its error paths
+changed in 7.3.6-n1x10). **Status:** the same code, as an out-of-tree module on 7.3.0-n1x6,
+bound all four HID devices on a P16 boot where DMA reads were hanging and ran the stress below
+clean. It was the P16's daily kernel as 7.3.0-n1x7 from 2026-11-23 to 2026-12-02 and as
+7.3.6-n1x9 since, keyboard and touchpad working. The error paths 7.3.6-n1x10 changes (timeouts,
+a short FIFO read, stopping the DMA channel) have never run on hardware; they are tested in
+user space against a fake controller (`tests/t-i2c-mt65xx.sh`). 7.3.6-n1x10 is not booted yet.
 
 ## What goes wrong
 
 [i2c-hid-probe-retry.md](i2c-hid-probe-retry.md) describes the symptom: on some boots the
 P16's keyboard, touchpad, touchscreen and hotkey device fail their probe or come up with a
-broken report descriptor. That document says the devices are "slow, not dead". They aren't
-slow. The fault is on the host side, in the SoC:
+broken report descriptor. That document first read it as the devices being "slow, not dead".
+They aren't slow. The fault is on the host side, in the SoC:
 
 - **The controller hangs, not the device.** In a hung transfer SCL is held low by the
   controller's own pad (flipping the pad to GPIO input releases the line, 16 of 16 times). It is
@@ -44,20 +47,54 @@ From the disassembly of `nvi2c.sys` (MediaTek's driver for the same IP):
 
 ## What 0003 does
 
-Three `mtk_i2c_compatible` fields, set only in `mt8901_compat`:
+Four `mtk_i2c_compatible` fields, set only in `mt8901_compat`:
 
-- `reinit_per_xfer`: `mtk_i2c_do_transfer()` calls `mtk_i2c_init_hw()` first.
-- `fifo_depth = 16`: a transfer that sends at most 16 bytes goes through
+- `reinit_per_xfer`: `mtk_i2c_transfer()` calls `mtk_i2c_init_hw()` once, before the first
+  message. Not before each message: the messages of one transfer make one repeated-start chain
+  on the bus, and a reset between two of them would break it. (n1x7 to n1x9 reset before each
+  message, which broke every transfer of two or more messages other than the combined
+  write-then-read; i2c-hid sends none, `i2ctransfer` can.)
+- `fifo_depth = 16`: a message that sends at most 16 bytes goes through
   `mtk_i2c_do_transfer_fifo()`: DMA off in `CONTROL`, bytes written to and read from
   `DATA_PORT`. A read can be of any length: the controller holds the bus while its FIFO is
   full and goes on when there is room (`FIFO_STAT` bits 4:0 count the bytes in the FIFO, bits
   14:10 the bytes taken out), so `mtk_i2c_fifo_read()` empties the FIFO while the read runs.
-  This goes further than Windows, which uses DMA above 16 bytes. Only a transfer that sends
-  more than 16 bytes still uses DMA.
+  This goes further than Windows, which uses DMA above 16 bytes. What still takes the DMA path
+  is a message that writes more than 16 bytes, alone or before a read, and a zero-length
+  message, alone or as either half of a write-then-read; for that one
+  `i2c_get_dma_safe_msg_buf()` gives no buffer, so it fails with `-ENOMEM` before any DMA
+  starts, as without 0003.
 - `dma_rx_done_wait`: after `TRANSAC_COMP` on a DMA read that wasn't NACKed, poll the RX
-  channel for up to 20 ms (enable bit clear, or the RX bit of its `INT_FLAG` set). If it never
-  finishes, the transfer times out (`-ETIMEDOUT`, controller reset) instead of returning a
-  short buffer.
+  channel (enable bit clear, or the RX bit of its `INT_FLAG` set) 1000 times,
+  `usleep_range(20, 30)` apart: at least 20 ms. If it never finishes, the transfer times out
+  (`-ETIMEDOUT`) instead of returning a short buffer.
+- `stop_dma_before_unmap`: when a DMA transfer times out (no `TRANSAC_COMP` in the adapter's
+  2 s, or the RX channel above never finishing), stop the channel before its buffers are
+  unmapped and the bounce buffer of a client without `I2C_M_DMA_SAFE` is freed. Stock does it
+  the other way round: it unmaps and frees, then resets, so a write the channel still owes
+  lands on an unmapped IOVA or in freed memory. `mtk_i2c_stop_dma()` does the warm reset the
+  multi-message path already uses (`HANDSHAKE_RST | WARM_RST`; the channel finishes its burst,
+  stops and clears `WARM_RST`), polls for that up to 100 times `usleep_range(10, 20)` apart,
+  then `mtk_i2c_init_hw()` (stock's reset after a timeout, the channel's hard reset included).
+  Only if the channel's enable bit then reads clear are the buffers unmapped and handed back;
+  if not, they are leaked and the driver logs `DMA channel still running after a reset, its
+  buffers leak`. A NACKed transfer keeps stock's order: nothing was read, so the RX channel
+  has nothing to write. Windows has no such path; it resets before every transfer and has no
+  timeout.
+
+The other compatibles keep stock's code, including its order on a timeout; the user-space
+test compares every one of them against stock, message shape by shape.
+
+What a transfer on the MT8901 can return, against `Documentation/i2c/fault-codes.rst` and
+0002's retryable set (`-ETIMEDOUT`, `-ENXIO`, `-EBADMSG`):
+
+| Code | When | 0002 |
+|---|---|---|
+| `-ETIMEDOUT` | no `TRANSAC_COMP` in 2 s, on either path; a FIFO read that completes with bytes missing (before n1x10: `-EIO`); a DMA read whose channel never finishes | retried |
+| `-ENXIO` | `ACKERR` or `HS_NACKERR`, on either path | retried |
+| `-ENOMEM` | a zero-length message, or a failed DMA mapping, as stock | not retried |
+
+An arbitration loss is not reported, by stock or by 0003.
 
 0002 stays: a transfer can still fail, and its probe retry is what picks that up.
 
@@ -89,6 +126,13 @@ and `RX_LEN` as the "done" test (it reads 0 either way).
 - i2c-hid doesn't reset a device after a failed read, so a device that a cut-off read confused
   (the keyboard, above) stays dead until it is rebound.
 - Windows' PEP writes a `SuspendMode` flag to firmware that Linux's port doesn't. Untested.
+- How the error paths behave on the real controller: a timeout, a short FIFO read, and whether
+  the warm reset stops a channel that is stuck (the fake one in the test does what the stock
+  driver's multi-message path assumes). None has been seen on hardware.
+- A FIFO read of up to 16 bytes takes them without checking `FIFO_STAT`, as the FIFO path
+  always has: if `TRANSAC_COMP` came with fewer bytes in the FIFO, it would read past them.
+  Through the FIFO the bytes arrive before `TRANSAC_COMP`, and it has not been seen; the test
+  records it as a known limit.
 
 ## Checking a boot
 
