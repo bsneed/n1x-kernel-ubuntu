@@ -130,3 +130,47 @@ fails "0002 on a tree that has it fails the build" apply_patch "$K" "$Q"
 eq "0002 on a tree that has it is not reverted" "" "$(diff "$T/core-retry.c" "$C")"
 unset -f fn stock parse_check
 unset Q C stock_was quirks_was start_was suspend_was resume_was parse_was register_was
+
+# 0003, i2c-mt65xx on the MT8901, on 7.3.6's i2c-mt65xx.c with Omarchy's patches to it (1000 adds
+# mt8901_compat and its ACPI match, 1095 suspend and resume): the file as build.sh has it when
+# 0003 goes on. What its transfer code does is tested by running it: tests/t-i2c-mt65xx.sh.
+Q=patches/ubuntu/0003-i2c-mt65xx-drive-the-mt8901-like-the-windows-driver.patch
+C=$K/drivers/i2c/busses/i2c-mt65xx.c
+eq "0003 fixture: 7.3.6's i2c-mt65xx.c with Omarchy's 1000 and 1095" \
+	55c4d9cfa7ab1d7b73c6c18faf4cf690f7f45881acc0be812a183de78be2a682 \
+	"$(sha256_of tests/fixtures/linux-7.3.6/drivers/i2c/busses/i2c-mt65xx.c)"
+eq "0003: not upstream" 1 "$(grep -c '^n1x-kernel-ubuntu: not upstream\.' "$Q")"
+eq "0003: why we carry it" 1 "$(grep -c '^Why we carry it: ' "$Q")"
+eq "0003: drop it when upstream does it, or firmware fixes the fault" 2 \
+	"$(grep -A2 '^Drop it when ' "$Q" | grep -c -e 'upstream i2c-mt65xx' -e 'firmware')"
+eq "0003: signed off" 1 "$(grep -c '^Signed-off-by: Brandon Sneed <brandon@redf.net>$' "$Q")"
+eq "0003: touches only i2c-mt65xx.c" "drivers/i2c/busses/i2c-mt65xx.c" "$(sed -n 's|^+++ b/||p' "$Q")"
+fn() { sed -n "/^$1/,/^}\(;\)\?\$/p" "$C"; } # fn START: the function or table starting with START
+compats() { sed -n 's/^static const struct mtk_i2c_compatible \([a-z0-9_]*\) = {$/\1/p' "$C"; }
+others() { # every compatible's initialiser but the MT8901's
+	local c
+	for c in $(compats); do
+		[[ $c == mt8901_compat ]] || fn "static const struct mtk_i2c_compatible $c = {"
+	done
+}
+new_fields='reinit_per_xfer|dma_rx_done_wait|fifo_depth'
+compats_was=$(compats | paste -sd' ' -) others_was=$(others)
+mt8901_was=$(fn 'static const struct mtk_i2c_compatible mt8901_compat = {')
+stock_was=$(fn 'static void mtk_i2c_init_hw(')$(fn 'static irqreturn_t mtk_i2c_irq(')$(fn 'static const struct of_device_id mtk_i2c_of_match')$(fn 'static const struct acpi_device_id mtk_i2c_acpi_match')
+eq "0003 fixture: 13 compatibles, the MT8901's among them" "13 1" "$(compats | grep -c .) $(compats | grep -c '^mt8901_compat$')"
+eq "0003 fixture: none of 0003's fields yet" 0 "$(grep -cE "$new_fields" "$C")"
+eq "0003 applies after Omarchy" 0 "$(apply_patch "$K" "$Q" >/dev/null 2>&1; echo $?)"
+eq "0003: the same compatibles" "$compats_was" "$(compats | paste -sd' ' -)"
+eq "0003: every other compatible's initialiser is unchanged" "$others_was" "$(others)"
+eq "0003: mt8901_compat is as it was but for its new fields" "$mt8901_was" \
+	"$(fn 'static const struct mtk_i2c_compatible mt8901_compat = {' | grep -vE "^	\.($new_fields) = ")"
+eq "0003: ... which are all three, set" ".reinit_per_xfer = 1,|.dma_rx_done_wait = 1,|.fifo_depth = 16," \
+	"$(fn 'static const struct mtk_i2c_compatible mt8901_compat = {' | grep -E "^	\.($new_fields) = " | tr -d '\t' | paste -sd'|' -)"
+eq "0003: only mt8901_compat sets them" 3 "$(grep -cE "^	\.($new_fields) = " "$C")"
+eq "0003: init_hw, the IRQ handler and the match tables are unchanged" "$stock_was" \
+	"$(fn 'static void mtk_i2c_init_hw(')$(fn 'static irqreturn_t mtk_i2c_irq(')$(fn 'static const struct of_device_id mtk_i2c_of_match')$(fn 'static const struct acpi_device_id mtk_i2c_acpi_match')"
+cp "$C" "$T/mt65xx-0003.c"
+fails "0003 on a tree that has it fails the build" apply_patch "$K" "$Q"
+eq "0003 on a tree that has it is not reverted" "" "$(diff "$T/mt65xx-0003.c" "$C")"
+unset -f fn compats others
+unset Q C K new_fields compats_was others_was mt8901_was stock_was
