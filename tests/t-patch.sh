@@ -93,6 +93,7 @@ stock() {
 	for f in 'static int i2c_hid_xfer(' 'static int i2c_hid_read_register(' 'static int i2c_hid_set_power(' \
 		'static void i2c_hid_free_buffers(' 'static int i2c_hid_alloc_buffers(' 'static u32 i2c_hid_lookup_quirk(' \
 		'static int i2c_hid_core_register_panel_follower(' 'static int i2c_hid_finish_hwreset(' \
+		'static irqreturn_t i2c_hid_irq(' 'static void ihid_core_panel_follower_work(' \
 		'const struct dev_pm_ops i2c_hid_core_pm = {'; do
 		fn "$f"
 	done
@@ -111,7 +112,7 @@ eq "0002: includes linux/workqueue.h" 1 "$(grep -c '^#include <linux/workqueue.h
 # every state) is tested by running it: tests/t-i2c-hid-retry.sh. What follows here is what that
 # can't see: the dev_pm_ops table, and the stock code 0002 must leave alone.
 eq "0002: the pm ops, and what the retry harness fakes, are unchanged" "$stock_was" "$(stock)"
-eq "0002: ... and that is 9 blocks" 9 "$(stock | grep -c '^}')"
+eq "0002: ... and that is 11 blocks" 11 "$(stock | grep -c '^}')"
 eq "0002: the quirk table is unchanged" "$quirks_was" "$(fn '} i2c_hid_quirks\[\] = {')"
 eq "0002: the reset handshake is unchanged" "$start_was" "$(fn 'static int i2c_hid_start_hwreset(')"
 # parse_check: the block of parse that checks the report descriptor (from its "if" to its "}")
