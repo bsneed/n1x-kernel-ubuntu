@@ -58,6 +58,37 @@ eq "other versions of another branch" "nvidia-utils-620 nvidia-dkms-615-open" \
 		nvidia_other_versions 615 nvidia-n1x-dkms-615-open | paste -sd' ')"
 eq "other versions: Ubuntu's closed DKMS too" "nvidia-dkms-620" \
 	"$(printf 'nvidia-dkms-620=1\n' | nvidia_other_versions 620 nvidia-n1x-dkms-620-open)"
+# A fresh Ubuntu 26.04.1 on the P16: 620 with prebuilt modules for the generic kernel.
+cat >"$T/stock620" <<'PKGS'
+linux-modules-nvidia-620-open-7.0.0-44-generic=7.0.0-44.44+1
+linux-modules-nvidia-620-open-generic-hwe-26.04=7.0.0-44.44+1
+linux-objects-nvidia-620-open-7.0.0-44-generic=7.0.0-44.44+1
+linux-signatures-nvidia-7.0.0-44-generic=7.0.0-44.44+1
+linux-modules-7.0.0-44-generic=7.0.0-44.44
+nvidia-driver-620-open=620.73.04-0ubuntu0.26.04.1
+nvidia-kernel-common-620=620.73.04-0ubuntu0.26.04.1
+nvidia-kernel-source-620-open=620.73.04-0ubuntu0.26.04.1
+nvidia-utils-620=620.73.04-0ubuntu0.26.04.1
+nvidia-settings=510.47.03-0ubuntu7
+PKGS
+nvidia_other_versions 620 nvidia-n1x-dkms-620-open <"$T/stock620" >"$T/stock620-replaced"
+eq "stock 620: the prebuilt modules, their objects and the metapackage go, nothing else" \
+	"linux-modules-nvidia-620-open-7.0.0-44-generic linux-modules-nvidia-620-open-generic-hwe-26.04 linux-objects-nvidia-620-open-7.0.0-44-generic" \
+	"$(paste -sd' ' "$T/stock620-replaced")"
+eq "stock 620: the replaced prebuilt package names its kernel, so its headers are checked" 7.0.0-44-generic \
+	"$(nvidia_prebuilt_kernel "$(head -1 "$T/stock620-replaced")")"
+nvidia_before 620 nvidia-n1x-dkms-620-open "$T/stock620-replaced" <"$T/stock620" >"$T/stock620-before"
+eq "stock 620: --remove's record has every 620 package, the prebuilt modules included" \
+	"$(grep -E -- '-620' "$T/stock620")" "$(cat "$T/stock620-before")"
+{ grep -v '^linux-.*-nvidia-620-open-' "$T/stock620"
+	printf '%s\n' nvidia-n1x-dkms-620-open=620.73.04-n1x10 libnvidia-decode-620=620.73.04-0ubuntu0.26.04.1; } >"$T/stock620-after"
+eq "stock 620: --remove takes away ours and what the install added" \
+	"nvidia-n1x-dkms-620-open libnvidia-decode-620" \
+	"$(nvidia_restore_removals 620 nvidia-n1x-dkms-620-open "$T/stock620-before" <"$T/stock620-after" | paste -sd' ')"
+eq "prebuilt modules of the closed and server builds of this branch go too" \
+	"linux-modules-nvidia-620-7.0.0-44-generic linux-modules-nvidia-620-server-open-generic" \
+	"$(printf 'linux-modules-nvidia-620-7.0.0-44-generic=1\nlinux-modules-nvidia-620-server-open-generic=1\nlinux-modules-nvidia-6200-open-x=1\n' |
+		nvidia_other_versions 620 nvidia-n1x-dkms-620-open | paste -sd' ')"
 eq "branch of nvidia-utils-615" 615 "$(nvidia_branch_of nvidia-utils-615)"
 eq "branch of libnvidia-fbc1-620" 620 "$(nvidia_branch_of libnvidia-fbc1-620)"
 eq "branch of the 580 server driver" 580 "$(nvidia_branch_of nvidia-driver-580-server-open)"

@@ -19,9 +19,11 @@ or would install a NVIDIA 620 package of another version than 620.73.04. Then it
    there (that source is temporary, pinned to priority 1 and removed when the script ends),
    and `nvidia-n1x-dkms-620-open`. It removes the packages of other NVIDIA driver versions
    (a 615 or 580 in the name: e.g. `nvidia-utils-615`, `nvidia-firmware-615-*` and the
-   prebuilt `linux-modules-nvidia-615-open-*`) and Ubuntu's `nvidia-dkms-620-open`, and
-   nothing else: `nvidia-settings`, `nvidia-prime`, `nvidia-container-toolkit`,
-   `libnvidia-container1` and other packages of no particular driver version stay. It builds
+   prebuilt `linux-modules-nvidia-615-open-*`), Ubuntu's `nvidia-dkms-620-open`, and
+   Ubuntu's prebuilt 620 modules where a fresh Ubuntu installed them with the driver
+   (`linux-modules-nvidia-620-open-<kernel>` and its metapackage, e.g. `-generic-hwe-26.04`:
+   ours stands in for them on every kernel), and nothing else: `nvidia-settings`,
+   `nvidia-prime`, `nvidia-container-toolkit`, `libnvidia-container1` and other packages of no particular driver version stay. It builds
    the DKMS modules for every kernel with headers, Ubuntu's `linux-nvidia` included, so the
    fallback kernel keeps a GPU driver; if that build fails for any kernel that boots, it stops
    with an error, and GRUB's default is still the old kernel (step 5). It then refreshes every

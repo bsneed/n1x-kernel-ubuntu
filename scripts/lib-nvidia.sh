@@ -22,14 +22,19 @@ nvidia_branch_of() {
 
 # nvidia_other_versions BRANCH DKMS: reads installed packages as "name=version" lines and prints
 # the names install.sh replaces: every package of another driver version (615's user space,
-# its prebuilt linux-modules-nvidia-615-open-*), and Ubuntu's DKMS package of BRANCH, which DKMS
-# (ours) stands in for. Packages of no driver version stay.
+# its prebuilt linux-modules-nvidia-615-open-*), and what DKMS (ours) stands in for in BRANCH:
+# Ubuntu's DKMS package, and its prebuilt modules (linux-modules-nvidia-BRANCH-open-<kernel>,
+# their linux-objects-* and the metapackage, e.g. -generic-hwe-26.04, which a fresh Ubuntu
+# installs with the driver; the metapackage provides nvidia-dkms-BRANCH-open, so apt removes it
+# for ours anyway). Packages of no driver version stay.
 nvidia_other_versions() {
 	local branch=$1 dkms=$2 line name b
 	while IFS= read -r line; do
 		name=${line%%=*}
 		[[ -n $name && $name != "$dkms" ]] || continue
 		if [[ $name == "nvidia-dkms-$branch-open" || $name == "nvidia-dkms-$branch" ]]; then
+			printf '%s\n' "$name"
+		elif [[ $name =~ ^linux-(modules|objects)-nvidia-$branch(-server)?(-open)?- ]]; then
 			printf '%s\n' "$name"
 		elif b=$(nvidia_branch_of "$name") && [[ $b != "$branch" ]]; then
 			printf '%s\n' "$name"
