@@ -54,7 +54,7 @@ nvver=$(cat /sys/module/nvidia/version 2>/dev/null)
 if [[ -n $want && $nvver == "${want%%-*}" ]]; then OK "nvidia module $nvver loaded"
 else FAIL "nvidia module '${nvver:-not loaded}', want ${want%%-*}"; fi
 ko=$(modinfo -n nvidia 2>/dev/null)
-if [[ $ko == */updates/dkms/* ]] && dkms status -m nvidia -k "$k" 2>/dev/null | grep -q ': installed'; then
+if [[ $ko == */updates/dkms/* ]] && nvidia_dkms_status -k "$k" 2>/dev/null | grep -q ': installed'; then
 	OK "nvidia module from DKMS ($ko)"
 else
 	FAIL "nvidia module is not DKMS's for $k (${ko:-none}; sudo bash scripts/install.sh)"
@@ -77,7 +77,7 @@ if nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF"; then
 else
 	FAIL "no $NVIDIA_DKMS_CONF from install.sh: DKMS may build the NVIDIA driver for Canonical's kernels too (sudo bash scripts/install.sh)"
 fi
-foreign=$(dkms status -m nvidia 2>/dev/null | nvidia_dkms_foreign | sort -u | paste -sd' ')
+foreign=$(nvidia_dkms_status 2>/dev/null | nvidia_dkms_foreign | sort -u | paste -sd' ')
 if [[ -z $foreign ]]; then OK "Canonical's kernels keep their prebuilt NVIDIA modules (no DKMS build for them)"
 else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms remove nvidia/<version> -k <kernel>)"; fi
 

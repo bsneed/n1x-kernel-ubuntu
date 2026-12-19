@@ -109,6 +109,22 @@ eq "dkms foreign: Canonical's kernels, not ours, not an added-only line" "7.0.0-
 	"$(nvidia_dkms_foreign <"$T/dkms-status" | paste -sd' ')"
 eq "dkms foreign: none" "" "$(grep n1x "$T/dkms-status" | nvidia_dkms_foreign)"
 eq "dkms foreign: nothing" "" "$(nvidia_dkms_foreign </dev/null)"
+# The real line DKMS 3.2.2 printed in the rehearsal (docs/rehearsal/2026-12-18-canonical-rc5.md).
+eq "dkms foreign: DKMS 3.2.2's line for Canonical's kernel" 7.0.0-2027-nvidia-bos \
+	"$(echo 'nvidia/620.85.02, 7.0.0-2027-nvidia-bos, arm64: installed (Differences between built and installed modules)' | nvidia_dkms_foreign)"
+# nvidia_dkms_status: no dkms is not an error (rtx24 has none before install.sh installs it).
+mkdir -p "$T/nodkms" "$T/withdkms"
+eq "dkms status: no DKMS installed, nothing and no failure" "|0" \
+	"$(PATH=$T/nodkms nvidia_dkms_status)|$(PATH=$T/nodkms nvidia_dkms_status >/dev/null; echo $?)"
+eq "dkms status: under set -e and pipefail, as install.sh calls it" "|ok" \
+	"$(set -eo pipefail; f=$(PATH=$T/nodkms nvidia_dkms_status | nvidia_dkms_foreign | sort -u | paste -sd' '); printf '%s|ok' "$f")"
+printf '#!/bin/bash\necho "dkms $*"\n' >"$T/withdkms/dkms"
+chmod +x "$T/withdkms/dkms"
+eq "dkms status: DKMS's, for the nvidia module, with the arguments" "dkms status -m nvidia -k 7.0.0-2027.28-n1x1" \
+	"$(PATH=$T/withdkms:$PATH nvidia_dkms_status -k 7.0.0-2027.28-n1x1)"
+printf '#!/bin/bash\necho broken >&2\nexit 4\n' >"$T/withdkms/dkms"
+eq "dkms status: a failing dkms fails" 4 "$(PATH=$T/withdkms:$PATH nvidia_dkms_status 2>/dev/null; echo $?)"
+rm -rf "$T/nodkms" "$T/withdkms"
 
 # --- nvidia-persistenced override (fixture: nvidia-compute-utils-620 620.73.04's unit) ----------
 # nvidia-compute-utils-620 620.85.02-0ubuntu0.26.04.1's unit (on rtx24) is the same file: it still

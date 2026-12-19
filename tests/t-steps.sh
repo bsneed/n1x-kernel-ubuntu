@@ -127,5 +127,7 @@ eq "install: records that it installed it" 1 "$(body install | grep -c 'if \[\[ 
 eq "install: names the machine from DMI_PRODUCT" "ok|ProArt P16 H7607BA|a machine without $T/no-dmi" \
 	"$(body install | grep -c '^warn "tested on the ASUS ProArt P16 H7607BA only; this is $(cat "$DMI_PRODUCT" 2>/dev/null' | sed 's/^1$/ok/')|$(printf 'ProArt P16 H7607BA\n' >"$T/dmi"; DMI_PRODUCT=$T/dmi; cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")|$(DMI_PRODUCT=$T/no-dmi; cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")"
 eq "install: reads no DMI file itself" 0 "$(grep -c /sys/class/dmi scripts/install.sh)"
+eq "install: asks DKMS only through nvidia_dkms_status before it installs DKMS" "0 1" \
+	"$(body install | grep -cE '(^|[(|;&] *)dkms status') $(body install | grep -c 'foreign=$(nvidia_dkms_status | nvidia_dkms_foreign')"
 unset -f body line_of before steps
 unset RELEASE TMP APT

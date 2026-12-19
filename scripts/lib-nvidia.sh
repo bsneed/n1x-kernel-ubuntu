@@ -82,6 +82,14 @@ nvidia_dkms_conf_is_ours() {
 	[[ -f $1 ]] && [[ $(head -1 "$1") == "$NVIDIA_DKMS_MARK"* ]]
 }
 
+# nvidia_dkms_status [ARGS...]: `dkms status -m nvidia ARGS`, or nothing when DKMS is not
+# installed: a machine with only Canonical's prebuilt modules (rtx24) has none until install.sh
+# installs nvidia-dkms-*-open, which pulls it in.
+nvidia_dkms_status() {
+	command -v dkms >/dev/null || return 0
+	dkms status -m nvidia "$@"
+}
+
 # nvidia_dkms_foreign: reads `dkms status -m nvidia` lines ("nvidia/620.85.02, <kernel>, aarch64:
 # built") and prints the kernels that are not ours (is_n1x_release) that DKMS has nvidia for.
 nvidia_dkms_foreign() {

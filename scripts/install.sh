@@ -95,7 +95,8 @@ do_install() {
 	local -a nvpkgs=()
 	[[ -n $have ]] || nvpkgs=("$NV_DKMS=$nvver")
 	local foreign
-	foreign=$(dkms status -m nvidia 2>/dev/null | nvidia_dkms_foreign | sort -u | paste -sd' ')
+	foreign=$(nvidia_dkms_status | nvidia_dkms_foreign | sort -u | paste -sd' ') ||
+		die "dkms status -m nvidia failed (see above); nothing was changed"
 	[[ -z $foreign ]] ||
 		warn "DKMS already has the NVIDIA driver for $foreign (from before install.sh); install.sh leaves that alone. sudo dkms remove nvidia/$nvver -k <kernel> takes it off, so the kernel uses Canonical's prebuilt modules again"
 	local k
