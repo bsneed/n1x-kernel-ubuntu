@@ -28,7 +28,10 @@ BASE_CONFIG_FILE_SHA256=071df515dd8fda480df50af6914589294277a45759b792fd4d83ab62
 # package. It starts again at 1 for each Canonical upload, whose version is in the name.
 # Until 7.3.6-n1x10 this built kernel.org 7.3.x with Omarchy's linux-omarchy-aarch64 recipe,
 # and N counted up across those kernels (1 to 10); the move to Canonical's kernel started over.
-# 1: Canonical's linux-nvidia-bos 7.0.0-2027.28 with patches/ubuntu.
+# 1: Canonical's linux-nvidia-bos 7.0.0-2027.28 with patches/ubuntu: 0002 and 0003 ported to
+#    7.0 (0002's shutdown hunk rebased, 0003 unchanged), 0004 from PR #5 (s2idle on N1x laptops
+#    resumes for EC wakeups, not every EC event) ported onto Canonical's power_wrap, and
+#    0010-0018, upstream's RTL8157/RTL8159 support in r8152 (Linux 7.1 and 7.2).
 N1X_REVISION=1
 
 # The NVIDIA driver branch the N1x needs. install.sh installs Ubuntu's nvidia-dkms-<branch>-open

@@ -25,5 +25,9 @@ eq "ignore_wake: unreadable" "WARN cannot read $IGNORE_WAKE_PARAM, so gpiolib_ac
 # shellcheck disable=SC2016 # expanded by the inner bash
 eq "ignore_wake: the default is gpiolib_acpi's parameter" /sys/module/gpiolib_acpi/parameters/ignore_wake \
 	"$(env -u IGNORE_WAKE_PARAM bash -c '. scripts/lib-ec-wake.sh; echo "$IGNORE_WAKE_PARAM"')"
+# shellcheck disable=SC2016 # literal $(...) in check.sh
+eq "check.sh sources lib-ec-wake.sh" 1 "$(grep -c '^\. "$(dirname "$0")/lib-ec-wake.sh"$' scripts/check.sh)"
+# shellcheck disable=SC2016
+eq "check.sh reports it on the P16" 1 "$(grep -c 's=$(ec_ignore_wake_status)' scripts/check.sh)"
 unset IGNORE_WAKE_PARAM EC_WAKE_PIN
 unset -f ew ec_ignore_wake_status
