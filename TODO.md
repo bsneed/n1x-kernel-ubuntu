@@ -8,9 +8,6 @@ known limitation into the README. What only concerned the 7.3/Omarchy kernels (u
 
 ## This kernel
 
-- [ ] **Record the build of the full patch set** (0002, 0003, 0004, 0010–0018): the rehearsal's
-  28-minute build had 0003 alone
-  ([docs/rehearsal/2026-12-18-canonical-rc5.md](docs/rehearsal/2026-12-18-canonical-rc5.md)).
 - [ ] **First boot of 7.0.0-2027.28-n1x1 on rtx24.** `bash scripts/check.sh` clean (running
   kernel, GRUB's first entry, NVIDIA 620.85.02 from DKMS, the DKMS fence, the
   nvidia-persistenced unit, 0002 in i2c-hid; its ignore_wake line WARNs while

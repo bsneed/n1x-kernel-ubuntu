@@ -57,6 +57,26 @@ A first, trial build (same recipe, before `a8796eb`) found two faults in `build.
   good build (`dpkg-deb: error: tar subprocess was killed by signal (Broken pipe)`); `deb_has`
   reads the whole listing.
 
+## The full patch set
+
+The same command, in the same chroot, from a clean clone of `1d81097` (every patch in
+`patches/ubuntu`: 0002, 0003, 0004, 0010–0018, each reported `applied` in the log):
+
+    bash scripts/build.sh --jobs 18
+
+22 min 06 s wall clock (1326 s), exit 0. Output:
+
+| package | size | SHA-256 |
+| --- | --- | --- |
+| `linux-image-7.0.0-2027.28-n1x1_7.0.0-2027.28-n1x1_arm64.deb` | 137,225,170 | `e6cff56ea6f772dcf2bc028c605ac8441a46ad7a22ace82f0c42669555d9146f` |
+| `linux-headers-7.0.0-2027.28-n1x1_7.0.0-2027.28-n1x1_arm64.deb` | 10,682,560 | `c9b0ca4fc47cd5921a2650fb7c40ab9f5cea6823486a26c79295c9daf322ab07` |
+
+`SOURCE` names `1d81097`; the commits after it on this branch change only lint and docs, not
+the kernel's inputs. The image has `./boot/vmlinuz-7.0.0-2027.28-n1x1` and 8546 modules, all
+signed but the same 85 in `drivers/staging`. `r8152.ko` carries the RTL8159's ID
+(`usb:v0BDAp815A...`) and asks for `rtl_nic/rtl8159-1.fw`, which no package ships
+([patches/ubuntu/README.md](../../patches/ubuntu/README.md)).
+
 ## The install machine
 
 A copy of the build chroot with Canonical's RTX Spark PPA, as rtx24 has it:

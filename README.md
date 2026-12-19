@@ -15,9 +15,9 @@ their new source with only the patches still needed ([docs/rebase.md](docs/rebas
 **Status:** built and rehearsed on 2026-12-18 in an Ubuntu 26.04 arm64 chroot, **not yet booted
 on any machine**. That rehearsal
 ([docs/rehearsal/2026-12-18-canonical-rc5.md](docs/rehearsal/2026-12-18-canonical-rc5.md))
-built a trial kernel with `0003` alone and installed, upgraded and removed it next to Canonical's
-kernel on a copy of the ProArt P16's packages. The full patch set (0002, 0003, 0004, 0010–0018)
-applies to Canonical's tree and passes `tests/run.sh`; its own build record is still to come.
+built the full patch set (0002, 0003, 0004, 0010–0018) in 22 minutes. It installed, upgraded and
+removed a trial kernel with `0003` alone next to Canonical's kernel on a copy of the ProArt
+P16's packages.
 Not in this kernel: Omarchy's USB4/Thunderbolt dock support and its DRIPS (deepest idle state)
 work, each a later PR ([TODO.md](TODO.md)).
 
