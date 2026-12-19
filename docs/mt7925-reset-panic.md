@@ -1,5 +1,11 @@
 # MT7925 reset panic (patches/ubuntu/0001)
 
+> **Note:** this describes the 7.3 kernels (kernel.org 7.3 with Omarchy's recipe, up to
+> 7.3.6-n1x10). The kernel is now Canonical's `linux-nvidia-bos` 7.0
+> ([README](../README.md)). The regression below came in 7.3; Canonical's 7.0.0-2027.28 tree
+> doesn't have it (its MT7925 `irq_map` in `mt7925/pci.c` sets no `wm2_complete_mask`, read in
+> the source; not seen on hardware).
+
 What `patches/ubuntu/0001` fixed, and how it was verified on the ProArt P16. It was dropped at
 7.3.6-n1x9, whose base, kernel.org 7.3.6, has the fix (see [Dropped](#dropped-at-736-n1x9)).
 
