@@ -140,6 +140,7 @@ do_install() {
 do_remove() {
 	refuse_legacy
 	local -a kpkgs=() purge=()
+	local running=0
 	mapfile -t kpkgs < <(dpkg-query -W -f '${db:Status-Abbrev}${Package}\n' 2>/dev/null | n1x_kernel_pkgs)
 	purge=("${kpkgs[@]}")
 	local nvdkms=''
@@ -151,7 +152,10 @@ do_remove() {
 		printf '%s\n' "${purge[@]}" >"$TMP/allowed"
 		msg "Checking the apt transaction (apt-get -s)"
 		apt_simulate remove "$TMP/allowed" "" "" purge "${purge[@]}"
-		is_n1x_release "$(uname -r)" && warn "removing the running kernel $(uname -r): reboot afterwards"
+		if [[ " ${kpkgs[*]} " == *" linux-image-$(uname -r) "* ]]; then
+			running=1
+			warn "removing the running kernel $(uname -r): reboot afterwards"
+		fi
 		# shellcheck disable=SC2046 # release names have no spaces
 		nvidia_dkms_unbuild $(printf '%s\n' "${kpkgs[@]}" | sed -n 's/^linux-image-//p')
 		msg "Purging ${purge[*]}"
@@ -165,7 +169,7 @@ do_remove() {
 	update-grub || die "update-grub failed (see above); fix that and run --remove again"
 	rm -rf "$STATE"
 	echo
-	echo "Removed. GRUB boots the newest of Canonical's kernels again$(is_n1x_release "$(uname -r)" && echo "; reboot")."
+	echo "Removed. GRUB boots the newest of Canonical's kernels again$([[ $running -eq 0 ]] || echo "; reboot")."
 }
 
 "do_$MODE"

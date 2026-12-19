@@ -168,5 +168,7 @@ eq "install: DKMS gets the upstream version, not the package's" "1 1" \
 	"$(body install | grep -c '^dkver=$(nvidia_dkms_version "$nvver")$') $(body install | grep -c '^if ! nvidia_for_release "$dkver"; then$')"
 eq "remove: unbuilds DKMS's nvidia for our kernels before the purge" yes "$(before remove nvidia_dkms_unbuild '"${APT[@]}" purge')"
 eq "remove: ... after the simulation" yes "$(before remove 'apt_simulate remove' nvidia_dkms_unbuild)"
+eq "remove: says it removes the running kernel only when it is in the purge" "1 1 0" \
+	"$(body remove | grep -c '^if \[\[ " ${kpkgs\[\*\]} " == \*" linux-image-$(uname -r) "\* \]\]; then$') $(body remove | grep -c '^running=1$') $(grep -c 'is_n1x_release "$(uname -r)"' scripts/install.sh)"
 unset -f body line_of before steps
 unset RELEASE TMP APT
