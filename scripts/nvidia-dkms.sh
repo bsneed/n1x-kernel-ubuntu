@@ -8,9 +8,10 @@
 # (nvidia-dkms/), which stands in for Ubuntu's nvidia-dkms-<branch>-open next to Ubuntu's own
 # NVIDIA user space of the same version. With --test-kernel it also builds the modules once
 # against a built kernel tree, so a patch or kernel API break fails the build here.
+# Parked: scripts/build.sh no longer runs it, and install.sh installs Ubuntu's
+# nvidia-dkms-<branch>-open instead (the NVIDIA_* keys in ./sources say which version this was).
 # Remove: rm build/nvidia-n1x-dkms-*.deb
 # Run with: bash scripts/nvidia-dkms.sh --tarball FILE --out DIR [--jobs N] [--test-kernel KSRC]
-#           (scripts/build.sh runs it)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/lib-build.sh"
@@ -27,6 +28,9 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -f $TARBALL && -d $OUTDIR ]] || die "usage: $0 --tarball FILE --out DIR [--test-kernel KSRC]"
 load_sources
+for key in NVIDIA_VERSION NVIDIA_SHA256 NVIDIA_N1X_REVISION; do
+	[[ -n ${!key:-} ]] || die "$REPO/sources does not set $key"
+done
 verify_sha256 "$TARBALL" "$NVIDIA_SHA256"
 COMMIT=$(source_commit) || die "build from a git checkout of n1x-kernel-ubuntu (the package records its commit)"
 

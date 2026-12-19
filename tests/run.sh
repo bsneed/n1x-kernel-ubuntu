@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # n1x-kernel-ubuntu - tests of the helpers in scripts/ (tests/t-*.sh)
 #
-# Why: scripts/install.sh edits /etc/default/grub, picks GRUB entries and NVIDIA packages and
-# drives apt with these helpers, and scripts/build.sh reads Omarchy's recipe with them; a mistake
-# there leaves a laptop booting the wrong kernel, without a GPU driver or the USB4 parameters.
+# Why: scripts/install.sh picks the NVIDIA driver, keeps DKMS off Canonical's kernels and checks
+# every apt transaction with these helpers, and scripts/build.sh checks and unpacks Canonical's
+# source package with them; a mistake there leaves a laptop booting a kernel without a GPU
+# driver, or touches Canonical's kernel.
 # Remove: nothing to remove; it only uses a temporary directory.
 # Run with: bash tests/run.sh   (bash 4.4 or newer)
 set -euo pipefail
@@ -38,11 +39,6 @@ skip() { # skip NAME REASON: a test that cannot run here, counted and reported
 	skipped=$((skipped + 1))
 	printf 'SKIP %s: %s\n' "$1" "$2"
 }
-
-# shellcheck disable=SC2034 # used by tests/t-*.sh
-P=pci=hpbussize=0x80,hpmmiosize=32M,hpmmioprefsize=32G
-# shellcheck disable=SC2034
-OSI='acpi_osi=\"!Windows 2022\"'
 
 for t in tests/t-*.sh; do
 	# shellcheck source=/dev/null

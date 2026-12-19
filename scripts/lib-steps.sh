@@ -1,143 +1,81 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# The steps of scripts/install.sh that change the system: the temporary -proposed source,
-# checked apt transactions, GRUB, the nvidia-persistenced override. Sourced by install.sh,
-# whose settings (PROPOSED_*, GRUB_*, RELEASE, TMP, PIN, APT) they use.
+# The steps of scripts/install.sh that change the system: checked apt transactions, the DKMS
+# setting for Ubuntu's NVIDIA module, the NVIDIA modules of our kernel, GRUB's report and the
+# nvidia-persistenced override. Sourced by install.sh, whose settings (RELEASE, TMP, APT,
+# GRUB_CFG, GRUB_FILE, GRUB_DROPINS) they use.
 # shellcheck shell=bash
 
-# Temporary <codename>-proposed at priority 1 (only versions asked for by name), as
-# proart-p16-linux's install/lib.sh does; install.sh removes it again when it exits.
-proposed_disable() { rm -f "$PROPOSED_SRC" "$PROPOSED_PIN"; }
-proposed_enable() {
-	local codename uri
-	# shellcheck source=/dev/null
-	codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
-	uri=$(awk '/^URIs:/ {print $2; exit}' /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null || true)
-	printf 'Types: deb\nURIs: %s\nSuites: %s-proposed\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
-		"${uri:-http://archive.ubuntu.com/ubuntu/}" "$codename" >"$PROPOSED_SRC"
-	printf 'Package: *\nPin: release a=%s-proposed\nPin-Priority: 1\n' "$codename" >"$PROPOSED_PIN"
-	apt-get update -q || warn "not every package source could be refreshed - continuing"
-}
-
-# apt_simulate ALLOWED BRANCH VERSION APT-ARGS...: runs apt-get -s APT-ARGS and stops, before
-# anything is changed, unless apt can do it and does nothing apt_sim_check objects to.
+# apt_simulate MODE ALLOWED BRANCH VERSION APT-ARGS...: runs apt-get -s APT-ARGS and stops,
+# before anything is changed, unless apt can do it and does nothing apt_sim_check objects to.
 apt_simulate() {
-	local allowed=$1 branch=$2 version=$3 out problems
-	shift 3
+	local mode=$1 allowed=$2 branch=$3 version=$4 out problems
+	shift 4
 	if ! out=$(apt-get -s -q "$@" 2>&1); then
 		printf '%s\n' "$out" >&2
 		die "apt cannot do this (see above): nothing was changed"
 	fi
-	problems=$(apt_sim_check "$allowed" "$branch" "$version" <<<"$out") ||
+	problems=$(apt_sim_check "$mode" "$allowed" "$branch" "$version" <<<"$out") ||
 		die "$(printf '%s; ' "$problems")stopping: nothing was changed"
 }
 
-grub_point() { # grub_point set-default|reboot KERNELRELEASE
-	local id
-	id=$(grub_entry_id "$GRUB_CFG" "$2") || die "no GRUB entry for $2 in $GRUB_CFG"
-	"grub-$1" "$id"
-	msg "grub-$1 $id"
-}
-
-# Before anything changes: /etc/default/grub must be editable as install.sh edits it, and no
-# /etc/default/grub.d/*.cfg may override what it sets there.
-grub_preflight() {
-	local v over
-	grub_default_get "$GRUB_FILE" >/dev/null || die "cannot edit GRUB_CMDLINE_LINUX_DEFAULT in $GRUB_FILE (see above)"
-	grub_var_get "$GRUB_FILE" GRUB_DEFAULT >/dev/null || die "cannot edit GRUB_DEFAULT in $GRUB_FILE (see above)"
-	for v in GRUB_CMDLINE_LINUX_DEFAULT GRUB_DEFAULT; do
-		over=$(grub_dropin_overrides "$GRUB_DROPINS" "$v")
-		[[ -z $over ]] || die "$GRUB_DROPINS sets $v after $GRUB_FILE, so editing $GRUB_FILE would not reach grub.cfg: $over"
-	done
-}
-
-# After update-grub: grub.cfg must boot RELEASE with the USB4 options and honour saved_entry.
-grub_verify() {
-	local args
-	args=$(grub_linux_args "$GRUB_CFG" "$RELEASE") || die "no GRUB entry for $RELEASE in $GRUB_CFG"
-	cmdline_has_pci "$args" || die "$GRUB_CFG boots $RELEASE without ${N1X_PCI_OPTS[*]}: $args"
-	# shellcheck disable=SC2016 # literal grub.cfg text
-	grep -qF 'set default="${saved_entry}"' "$GRUB_CFG" ||
-		die "$GRUB_CFG does not boot saved_entry (GRUB_DEFAULT=saved has no effect)"
-}
-
-# saved_entry in grubenv: GRUB's default when GRUB_DEFAULT=saved.
-grub_saved_entry() { grub-editenv - list 2>/dev/null | sed -n 's/^saved_entry=//p'; }
-
-# grub_default_is KERNELRELEASE: true if saved_entry is that kernel's entry (in grub.cfg).
-grub_default_is() {
-	local id
-	id=$(grub_entry_id "$GRUB_CFG" "$1" 2>/dev/null) && [[ $(grub_saved_entry) == "$id" ]]
-}
-
-# grub_keep_fallback PREV: run before any package changes, so that a failure anywhere after it
-# leaves PREV booting. The kernel package's own update-grub makes the new kernel entry 0, which
-# GRUB_DEFAULT=0 (stock Ubuntu) would boot; with GRUB_DEFAULT=saved (which grub-set-default and
-# grub-reboot need; --remove restores the old value) and saved_entry on PREV it can't. A RELEASE
-# made the default with --default stays the default.
-grub_keep_fallback() {
-	local was
-	was=$(grub_use_saved "$GRUB_FILE") || die "cannot edit GRUB_DEFAULT in $GRUB_FILE"
-	[[ -z $was ]] || msg "GRUB_DEFAULT=saved (was: $was), so GRUB keeps its default and the fallback boot works"
-	update-grub || die "update-grub failed (see above); fix that and run install.sh again"
-	grub_default_is "$RELEASE" || grub_point set-default "$1"
-}
-
-# grub_back_to PREV: GRUB boots PREV from the next boot on, with no one-time boot pending.
-grub_back_to() {
-	grub-editenv - unset next_entry || die "grub-editenv - unset next_entry failed (see above), so GRUB may not boot $1 by default; fix that and run --remove again"
-	grub_point set-default "$1"
-}
-
-# install_packages PREV PINFILE APT-ARGS...: the install's apt transaction. GRUB keeps PREV the
-# default first (grub_keep_fallback), then the pin PINFILE goes to /etc and apt runs APT-ARGS:
-# the kernel package's own update-grub makes the new kernel entry 0, so with that order a
-# failure from here on still boots PREV (G3).
-install_packages() {
-	local prev=$1 pin=$2
-	shift 2
-	grub_keep_fallback "$prev"
-	cp "$pin" "$PIN"
-	"${APT[@]}" "$@" || die "the apt transaction failed (see above); fix that and run install.sh again"
-}
-
-# restore_packages PREV PINFILE APT-ARGS...: --remove's NVIDIA restore. GRUB boots PREV first
-# (grub_back_to), since the restore takes our modules away from every kernel, 7.3 included (G4);
-# then the pin PINFILE, if there is one, goes to /etc, so a GRUB failure leaves the old pin there
-# (H4), and apt runs APT-ARGS. The pin stays until that has worked, so a failure can't leave 620
-# unpinned.
-restore_packages() {
-	local prev=$1 pin=$2
-	shift 2
-	msg "GRUB default: $prev"
-	grub_back_to "$prev"
-	[[ ! -f $pin ]] || cp "$pin" "$PIN"
-	"${APT[@]}" "$@" ||
-		die "restoring the NVIDIA packages failed (see above); GRUB now boots $prev by default (to keep $RELEASE instead, boot it and run sudo bash scripts/install.sh --default), and the apt pin stays, so 620 stays whole. Fix that and run --remove again"
-	rm -f "$PIN"
-}
-
-# remove_kernels PREV BEFORE KPKG...: the end of --remove. Purges our kernel packages KPKG, and
-# only then puts GRUB_DEFAULT back from BEFORE (the copy of /etc/default/grub from the first
-# install, if there is one), runs update-grub and makes PREV the default. With stock
-# GRUB_DEFAULT=0 back while 7.3 is still installed, any update-grub before a re-run (a kernel
-# update, apt -f install after a failed purge) would make 7.3, the newest kernel, the default
-# again, now without an NVIDIA driver (H2). The purge's own update-grub still renders saved_entry.
-remove_kernels() {
-	local prev=$1 before=$2
-	shift 2
-	if [[ $# -gt 0 ]]; then
-		is_n1x_release "$(uname -r)" && warn "removing the running kernel $(uname -r): reboot afterwards"
-		msg "Purging $*"
-		"${APT[@]}" purge "$@" ||
-			die "purging $* failed (see above); GRUB boots $prev by default. Fix that and run --remove again"
+# nvidia_dkms_conf_apply: writes NVIDIA_DKMS_CONF (nvidia_dkms_conf_text), before
+# nvidia-dkms-*-open is installed, so its postinst builds nothing for Canonical's kernels.
+# One that someone else wrote stops the install: it may let DKMS build for them.
+nvidia_dkms_conf_apply() {
+	if [[ -e $NVIDIA_DKMS_CONF ]] && ! nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF"; then
+		die "$NVIDIA_DKMS_CONF was not written by install.sh. install.sh needs to write it, so that DKMS builds the NVIDIA driver only for n1x kernels and Canonical's kernels keep their prebuilt modules; move it away (it is read after the module's dkms.conf) and run this again. Nothing was changed"
 	fi
-	if [[ -f $before ]]; then
-		grub_restore_default "$GRUB_FILE" "$before" ||
-			die "cannot put GRUB_DEFAULT back from $before (see above); GRUB boots $prev by default. Fix that and run --remove again"
+	nvidia_dkms_conf_text >"$TMP/nvidia-dkms.conf"
+	cmp -s "$TMP/nvidia-dkms.conf" "$NVIDIA_DKMS_CONF" && return 0
+	mkdir -p "${NVIDIA_DKMS_CONF%/*}"
+	cp "$TMP/nvidia-dkms.conf" "$NVIDIA_DKMS_CONF.n1x"
+	chmod 644 "$NVIDIA_DKMS_CONF.n1x"
+	mv "$NVIDIA_DKMS_CONF.n1x" "$NVIDIA_DKMS_CONF"
+	msg "Wrote $NVIDIA_DKMS_CONF: DKMS builds the NVIDIA driver for n1x kernels only"
+}
+
+nvidia_dkms_conf_drop() {
+	nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF" || return 0
+	rm -f "$NVIDIA_DKMS_CONF"
+	msg "Removed $NVIDIA_DKMS_CONF"
+}
+
+# nvidia_for_release VERSION: DKMS's nvidia VERSION built and installed for RELEASE (the kernel
+# postinst's DKMS hook or nvidia-dkms's postinst normally did that already), and modprobe would
+# load it from updates/dkms. Fails, with DKMS's output, if not.
+nvidia_for_release() {
+	local path
+	if ! dkms status -m nvidia -v "$1" -k "$RELEASE" 2>/dev/null | grep -q ': installed'; then
+		msg "Building NVIDIA $1 for $RELEASE (DKMS, several minutes)"
+		dkms install -m nvidia -v "$1" -k "$RELEASE" || return 1
 	fi
-	grep '^GRUB_DEFAULT=' "$GRUB_FILE" || true
-	update-grub || die "update-grub failed (see above); GRUB boots $prev by default. Fix that and run --remove again"
-	grub_back_to "$prev"
+	path=$(modinfo -k "$RELEASE" -n nvidia 2>/dev/null) || return 1
+	[[ $path == */updates/dkms/* ]] || { warn "modinfo -k $RELEASE nvidia finds $path, not DKMS's module"; return 1; }
+}
+
+# install_rollback PKG...: after a failed install, purges our kernel packages PKG again, so that
+# GRUB, whose default is the newest kernel, doesn't boot one without an NVIDIA driver. Prints
+# what to do if even that fails.
+install_rollback() {
+	warn "taking $* off again, so GRUB boots the kernel it booted before"
+	"${APT[@]}" purge "$@" ||
+		die "purging $* failed too (see above), so GRUB may boot $RELEASE without an NVIDIA driver; boot another kernel from GRUB's Advanced options and run sudo bash scripts/install.sh --remove"
+}
+
+# grub_report: after update-grub, says what GRUB boots by default and warns when that is not
+# RELEASE although GRUB_DEFAULT=0 (a newer kernel, GRUB_FLAVOUR_ORDER or GRUB_TOP_LEVEL).
+grub_report() {
+	local def first note
+	def=$(grub_setting GRUB_DEFAULT "$GRUB_FILE" "$GRUB_DROPINS")
+	note=$(grub_default_note "$def" "$RELEASE")
+	first=$(grub_first_kernel "$GRUB_CFG") || { warn "cannot tell which kernel $GRUB_CFG boots first"; return 0; }
+	if [[ -n $note ]]; then
+		warn "$note"
+	elif [[ $first == "$RELEASE" ]]; then
+		msg "GRUB boots $RELEASE by default (its first entry; GRUB_DEFAULT=0)"
+	else
+		warn "GRUB's first entry, which it boots by default, is $first, not $RELEASE: a newer kernel, or GRUB_FLAVOUR_ORDER (\"$(grub_setting GRUB_FLAVOUR_ORDER "$GRUB_FILE" "$GRUB_DROPINS")\") or GRUB_TOP_LEVEL (\"$(grub_setting GRUB_TOP_LEVEL "$GRUB_FILE" "$GRUB_DROPINS")\") in /etc/default/grub(.d) put it first. Boot $RELEASE from GRUB's Advanced options."
+	fi
 }
 
 # Writes (or refreshes) the nvidia-persistenced override when the packaged unit has the

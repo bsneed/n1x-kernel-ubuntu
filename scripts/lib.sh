@@ -20,43 +20,43 @@ require_root() {
 	[[ $EUID -eq 0 ]] || die "run as root (sudo bash $0)"
 }
 
-# Load the pinned inputs (KEY=value lines) from $1, default $REPO/sources.
+# Load the pinned inputs (KEY=value lines) from $1, default $REPO/sources. The keys of the
+# parked NVIDIA DKMS package are checked by scripts/nvidia-dkms.sh, which alone uses them.
 load_sources() {
 	local file=${1:-$REPO/sources}
 	[[ -r $file ]] || die "missing $file"
 	# shellcheck source=/dev/null
 	. "$file"
 	local key
-	for key in KERNEL_VERSION KERNEL_URL KERNEL_SHA256 OMARCHY_REPO OMARCHY_COMMIT \
-		OMARCHY_RECIPE OMARCHY_PREPARE_SHA256 BASE_CONFIG_URL BASE_CONFIG_SHA256 BASE_CONFIG_PATH \
-		BASE_CONFIG_FILE_SHA256 N1X_REVISION NVIDIA_VERSION NVIDIA_URL NVIDIA_SHA256 \
-		NVIDIA_UBUNTU_VERSION NVIDIA_N1X_REVISION; do
+	for key in CANONICAL_POOL CANONICAL_VERSION CANONICAL_DSC CANONICAL_DSC_SHA256 \
+		CANONICAL_ORIG CANONICAL_ORIG_SHA256 CANONICAL_DIFF CANONICAL_DIFF_SHA256 \
+		BASE_CONFIG_URL BASE_CONFIG_SHA256 BASE_CONFIG_PATH BASE_CONFIG_FILE_SHA256 \
+		N1X_REVISION NVIDIA_BRANCH; do
 		[[ -n ${!key:-} ]] || die "$file does not set $key"
 	done
 }
 
-# The kernel's own version for a kernel.org release: 7.3 -> 7.3.0, 7.3.5 -> 7.3.5.
-kernel_base_version() {
-	local v=$1
-	if [[ $v =~ ^[0-9]+\.[0-9]+$ ]]; then
-		printf '%s.0\n' "$v"
-	elif [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-		printf '%s\n' "$v"
-	else
-		die "unsupported kernel version '$v' (want X.Y or X.Y.Z)"
-	fi
-}
-
-# uname -r of our kernel: kernel_release 7.3 1 -> 7.3.0-n1x1.
+# uname -r of our kernel: Canonical's package version and our revision,
+# kernel_release 7.0.0-2027.28 1 -> 7.0.0-2027.28-n1x1. Canonical's own kernel of that upload is
+# 7.0.0-2027-<flavour>; ours sorts above it in GRUB and below Canonical's next ABI (2028), see
+# tests/t-grub-order.sh. Only X.Y.Z-ABI.UPLOAD versions are taken: a backport's "~" or a
+# "+" suffix would need that order checked again.
 kernel_release() {
-	local base
-	base=$(kernel_base_version "$1") || return 1
+	[[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+$ ]] ||
+		die "unsupported Canonical version '$1' (want X.Y.Z-ABI.UPLOAD, e.g. 7.0.0-2027.28)"
 	[[ $2 =~ ^[1-9][0-9]*$ ]] || die "unsupported N1X revision '$2' (want a positive integer)"
-	printf '%s-n1x%s\n' "$base" "$2"
+	printf '%s-n1x%s\n' "$1" "$2"
 }
 
-# True if $1 is one of our kernel releases (X.Y.Z-n1xN).
+# True if $1 is one of our kernel releases: X.Y.Z-ABI.UPLOAD-n1xN on Canonical's kernel, or a
+# kernel.org one of before (X.Y.Z-n1xN, up to 7.3.6-n1x10; is_legacy_n1x_release).
 is_n1x_release() {
+	[[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?-n1x[1-9][0-9]*$ ]]
+}
+
+# True if $1 is one of our kernel.org-based releases (7.3.6-n1x10 and before). GRUB sorts those
+# above every 7.0 kernel, so one left installed would be GRUB's default.
+is_legacy_n1x_release() {
 	[[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+-n1x[1-9][0-9]*$ ]]
 }
 

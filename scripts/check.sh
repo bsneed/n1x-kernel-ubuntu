@@ -1,11 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# n1x-kernel-ubuntu - health check of the N1x kernel, USB4 and NVIDIA. Read-only, runs as your user.
+# n1x-kernel-ubuntu - health check of the n1x kernel and its NVIDIA driver. Read-only, runs as
+# your user (with sudo it can also read GRUB's grub.cfg).
 #
-# Why: one place to see that the running kernel is ours, the USB4 host routers are bound,
-# a dock is enumerated and authorized, the NVIDIA modules match the user space, and what
-# scripts/install.sh set up (apt pin, nvidia-persistenced override) is in place, and on the
-# ProArt P16 that i2c-hid has patches/ubuntu/0002 (its probe retry).
+# Why: one place to see that the running kernel is ours and GRUB's default, no 7.3 n1x kernel
+# is left to take that place, the NVIDIA modules are DKMS's for this kernel and match the user
+# space, DKMS leaves Canonical's kernels to their prebuilt modules, what scripts/install.sh set
+# up (/etc/dkms/nvidia.conf, nvidia-persistenced override) is in place, and on the ProArt P16
+# that i2c-hid has patches/ubuntu/0002 (its probe retry).
 # Prints one line per item: OK, WARN or FAIL (as proart-p16-linux's tools/check.sh does).
 # Remove: nothing to remove; it only reads.
 # Run with: bash scripts/check.sh
@@ -13,9 +15,10 @@ set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/grub.sh"
 . "$(dirname "$0")/lib-nvidia.sh"
+. "$(dirname "$0")/lib-install.sh"
 . "$(dirname "$0")/lib-i2c-hid.sh"
 load_sources
-RELEASE=$(kernel_release "$KERNEL_VERSION" "$N1X_REVISION")
+RELEASE=$(kernel_release "$CANONICAL_VERSION" "$N1X_REVISION")
 
 ok=0 warn=0 fail=0
 OK() { printf '  \e[32mOK  \e[0m %s\n' "$*"; ok=$((ok + 1)); }
@@ -26,53 +29,38 @@ check() { if eval "$2" >/dev/null 2>&1; then OK "$1"; else ${3:-FAIL} "$1"; fi; 
 echo "== Kernel"
 k=$(uname -r)
 if [[ $k == "$RELEASE" ]]; then OK "running $k"; else FAIL "running $k, not $RELEASE"; fi
-for p in "${N1X_PCI_OPTS[@]}"; do
-	check "kernel parameter pci=...$p" "grep -Eq '(^| )pci=([^ ]*,)?$p(,| |\$)' /proc/cmdline"
+for old in $(legacy_kernels); do
+	WARN "$old (a 7.3 n1x kernel) is still installed and sorts above $RELEASE in GRUB (sudo apt purge linux-image-$old linux-headers-$old)"
 done
-check "suspend-to-idle is the default sleep (Omarchy 1113)" 'grep -q "\[s2idle\]" /sys/power/mem_sleep'
-if [[ -n $(journalctl -k -b -n1 --no-pager -q 2>/dev/null) ]]; then
-	check "power_wrap keeps the USB4 resources (Omarchy 1112)" \
-		'! journalctl -k -b --no-pager -o cat | grep -q "SSPM released usb4 resources"'
+def=$(grub_setting GRUB_DEFAULT)
+note=$(grub_default_note "$def" "$RELEASE")
+[[ -z $note ]] || WARN "$note"
+if [[ -r /boot/grub/grub.cfg ]]; then
+	first=$(grub_first_kernel /boot/grub/grub.cfg 2>/dev/null)
+	if [[ $first == "$RELEASE" ]]; then OK "GRUB's first entry (its default with GRUB_DEFAULT=0) boots $RELEASE"
+	else WARN "GRUB's first entry boots ${first:-(none found)}, not $RELEASE"; fi
 else
-	WARN "cannot read the kernel journal, so power_wrap is unchecked (sudo, or join the adm group)"
+	WARN "cannot read /boot/grub/grub.cfg, so GRUB's first entry is unchecked (sudo bash scripts/check.sh)"
 fi
 
-echo "== USB4 / Thunderbolt"
-check "thunderbolt_platform driver loaded (CONFIG_USB4_PLATFORM_NHI)" 'test -d /sys/module/thunderbolt_platform'
-shopt -s nullglob
-bound=(/sys/bus/platform/drivers/thunderbolt-platform/NVDA8100:*)
-domains=(/sys/bus/thunderbolt/devices/domain*)
-devices=(/sys/bus/thunderbolt/devices/[0-9]*-[1-9]*)
-shopt -u nullglob
-if [[ ${#bound[@]} -gt 0 ]]; then OK "${#bound[@]} USB4 host interface(s) NVDA8100 bound"
-else FAIL "no NVDA8100 USB4 host interface bound"; fi
-if [[ ${#domains[@]} -gt 0 ]]; then OK "${#domains[@]} Thunderbolt domain(s)"
-else FAIL "no Thunderbolt domain in /sys/bus/thunderbolt/devices"; fi
-check "IOMMU DMA protection reported (Bolt authorizes docks itself, Omarchy 1087-1089)" \
-	'grep -q 1 /sys/bus/thunderbolt/devices/domain*/iommu_dma_protection' WARN
-for d in /sys/bus/thunderbolt/devices/[0-9]*-[0-9]*; do
-	[[ -r $d/device_name ]] || continue
-	[[ $(basename "$d") == *-0 ]] && continue # host routers
-	name="$(cat "$d/vendor_name" 2>/dev/null) $(cat "$d/device_name" 2>/dev/null)"
-	speed="$(cat "$d/rx_speed" 2>/dev/null) x$(cat "$d/rx_lanes" 2>/dev/null)"
-	if [[ $(cat "$d/authorized" 2>/dev/null) == 1 ]]; then
-		OK "device $(basename "$d"): $name, authorized, $speed"
-	else
-		FAIL "device $(basename "$d"): $name, NOT authorized (boltctl enroll --policy auto <uuid>)"
-	fi
-done
-[[ ${#devices[@]} -gt 0 ]] || WARN "no USB4/Thunderbolt device attached"
-command -v boltctl >/dev/null && check "boltd answers (boltctl list)" 'boltctl list' WARN
-
 echo "== NVIDIA"
-want=$NVIDIA_VERSION
+if want=$(dpkg_installed | nvidia_userspace_version "$NVIDIA_BRANCH" 2>&1); then
+	OK "NVIDIA $NVIDIA_BRANCH user space $want"
+else
+	FAIL "$want"
+	want=''
+fi
 nvver=$(cat /sys/module/nvidia/version 2>/dev/null)
-if [[ $nvver == "$want" ]]; then OK "nvidia module $nvver loaded"
-else FAIL "nvidia module '${nvver:-not loaded}', want $want"; fi
-check "nvidia module from DKMS nvidia-n1x/$want" "modinfo -n nvidia | grep -q /updates/dkms/ && dkms status -m nvidia-n1x -v $want -k $k | grep -q installed"
+if [[ -n $want && $nvver == "${want%%-*}" ]]; then OK "nvidia module $nvver loaded"
+else FAIL "nvidia module '${nvver:-not loaded}', want ${want%%-*}"; fi
+ko=$(modinfo -n nvidia 2>/dev/null)
+if [[ $ko == */updates/dkms/* ]] && dkms status -m nvidia -k "$k" 2>/dev/null | grep -q ': installed'; then
+	OK "nvidia module from DKMS ($ko)"
+else
+	FAIL "nvidia module is not DKMS's for $k (${ko:-none}; sudo bash scripts/install.sh)"
+fi
 # The kernel loads nvidia*.ko from the initramfs (nvidia-kernel-common's framebuffer-nvidia
 # hook), so a module rebuilt after the initramfs, or after this boot, is not the one running.
-ko=$(modinfo -n nvidia 2>/dev/null)
 loaded=$(cat /sys/module/nvidia/srcversion 2>/dev/null)
 if [[ -f $ko && -n $loaded ]]; then
 	if [[ $loaded == "$(modinfo -F srcversion nvidia 2>/dev/null)" ]]; then
@@ -83,32 +71,15 @@ if [[ -f $ko && -n $loaded ]]; then
 		FAIL "running nvidia module is not the installed one: the initramfs holds another (sudo update-initramfs -u -k $k, reboot)"
 	fi
 fi
-B=${want%%.*}
-uver=$(dpkg-query -W -f '${Version}' "nvidia-utils-$B" 2>/dev/null)
-note=""
-[[ $uver == "$NVIDIA_UBUNTU_VERSION" ]] || note=", validated with $NVIDIA_UBUNTU_VERSION"
-if [[ $uver == "$want"-* ]]; then
-	OK "user space $uver (nvidia-utils-$B)$note"
-else
-	FAIL "user space '${uver:-not installed}' (nvidia-utils-$B), want $want-*"
-fi
 check "nvidia-smi ($(nvidia-smi --query-gpu=name,driver_version,pstate --format=csv,noheader 2>/dev/null))" 'nvidia-smi -L'
-cand=$(apt-cache policy "nvidia-utils-$B" 2>/dev/null | sed -n 's/^ *Candidate: //p')
-if [[ ! -f /etc/apt/preferences.d/n1x-kernel-ubuntu-nvidia ]]; then
-	FAIL "no apt pin (/etc/apt/preferences.d/n1x-kernel-ubuntu-nvidia): apt may move NVIDIA off $want"
-elif [[ $cand != "$want"-* ]]; then
-	FAIL "apt pin does not hold NVIDIA at $want: apt would install nvidia-utils-$B ${cand:-(none)}"
-elif [[ $cand != "$uver" ]]; then
-	WARN "apt pin holds NVIDIA at $want; an Ubuntu update of it is waiting: $cand (sudo apt upgrade)"
+if nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF"; then
+	OK "DKMS builds the NVIDIA driver for n1x kernels only ($NVIDIA_DKMS_CONF)"
 else
-	OK "apt pin holds NVIDIA at $want (apt's candidate is the installed $cand)"
+	FAIL "no $NVIDIA_DKMS_CONF from install.sh: DKMS may build the NVIDIA driver for Canonical's kernels too (sudo bash scripts/install.sh)"
 fi
-nodkms=$(for b in /lib/modules/*/build; do
-	kk=${b%/build} kk=${kk##*/}
-	dkms status -m nvidia-n1x -v "$want" -k "$kk" 2>/dev/null | grep -q installed || echo "$kk"
-done | tr '\n' ' ')
-if [[ -z $nodkms ]]; then OK "NVIDIA modules built for every kernel with headers"
-else WARN "no NVIDIA modules for: $nodkms"; fi
+foreign=$(dkms status -m nvidia 2>/dev/null | nvidia_dkms_foreign | sort -u | paste -sd' ')
+if [[ -z $foreign ]]; then OK "Canonical's kernels keep their prebuilt NVIDIA modules (no DKMS build for them)"
+else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms remove nvidia/<version> -k <kernel>)"; fi
 
 if [[ -r $PERSISTENCED_UNIT ]]; then
 	s=$(persistenced_status "$PERSISTENCED_UNIT" "$PERSISTENCED_OVERRIDE")
@@ -121,6 +92,8 @@ if is_proart_p16; then
 		"$(modinfo -F srcversion i2c_hid 2>/dev/null)" "$k")
 	"${s%% *}" "${s#* }"
 fi
+
+# Further sections (one "== Name" heading and its lines each) go here, before Displays.
 
 echo "== Displays"
 for c in /sys/class/drm/card*-*; do
