@@ -15,9 +15,8 @@ their new source with only the patches still needed ([docs/rebase.md](docs/rebas
 **Status:** built and rehearsed on 2026-12-18 in an Ubuntu 26.04 arm64 chroot, **not yet booted
 on any machine**. That rehearsal
 ([docs/rehearsal/2026-12-18-canonical-rc5.md](docs/rehearsal/2026-12-18-canonical-rc5.md))
-built the full patch set (0002, 0003, 0004, 0010–0018) in 22 minutes. It installed, upgraded and
-removed a trial kernel with `0003` alone next to Canonical's kernel on a copy of the ProArt
-P16's packages.
+built the full patch set (0002, 0003, 0004, 0010–0018) in 22 minutes, and installed, upgraded and
+removed a trial kernel with `0003` alone next to Canonical's kernel on a copy of the P16's packages.
 Not in this kernel: Omarchy's USB4/Thunderbolt dock support and its DRIPS (deepest idle state)
 work, each a later PR ([TODO.md](TODO.md)).
 
@@ -83,12 +82,12 @@ fails the build. Each patch's header says why it is carried and when to drop it;
   hangs transfers and leaves the keyboard and touchpad dead
   ([docs/i2c-mt65xx-windows-parity.md](docs/i2c-mt65xx-windows-parity.md)).
 - **0004** (ours, not upstream): on N1x laptops (MT8901 with `NVDA0200`), Canonical's power_wrap
-  gets suspend-to-idle ops like x86's, so the EC's event line no longer ends suspend-to-idle 4–5 s
-  in. When that line alone woke the CPU, the EC's `_EVT` runs while still suspended, and the
-  laptop resumes only if it reported a wakeup (lid opened, power button, low battery) or another
-  source fired. It replaces `gpiolib_acpi.ignore_wake=NVDA9221:00@20`, and acts only in
-  suspend-to-idle, not in "deep", Canonical's default
-  ([docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md)). Ported from PR #5 (7.3 + Omarchy).
+  gets suspend-to-idle ops like x86's: when the EC's event line alone woke the CPU, its `_EVT`
+  runs while still suspended, and the laptop resumes only if it reported a wakeup (lid opened,
+  power button, low battery) or another source fired. It acts only in suspend-to-idle, not in
+  "deep", Canonical's default, and does nothing while `gpiolib_acpi.ignore_wake=NVDA9221:00@20`
+  is set, which stays for now ([Known issues](#known-issues),
+  [docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md)). Ported from PR #5 (7.3 + Omarchy).
 - **0010–0018** (upstream, unchanged): upstream's RTL8157 (0bda:8157) and RTL8159 (0bda:815a)
   support in r8152, from Linux 7.1 and 7.2, which Canonical's 7.0.14 doesn't have. 0018 loads the
   PHY firmware `rtl_nic/rtl8159-1.fw`, which no linux-firmware ships yet; without it the RTL8159
@@ -199,18 +198,15 @@ To boot Canonical's kernel instead:
   the N1x USB4 host routers (Omarchy's, `USB4_PLATFORM_NHI`), so docks get no USB4 tunnels,
   DisplayPort included. That driver comes in a later PR.
 - **Suspend and the EC's wake line.** On the P16 (BIOS 305), Canonical's kernel ends every
-  suspend, "deep" and suspend-to-idle alike, 4–5 s in, unless the kernel command line has
-  `gpiolib_acpi.ignore_wake=NVDA9221:00@20`. With it, suspend-to-idle stayed asleep (1.7 to 36
-  minutes in the P16's journal of 2026-12-18), but opening the lid no longer wakes the laptop.
-  The P16 here has it in `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`, and GRUB gives both
-  kernels the same command line. With it, this kernel should behave like Canonical's (0004's ops
-  do nothing when the line is no wake event). Without it, 0004 should keep suspend-to-idle asleep
-  and let the lid wake it, but Canonical's kernel goes back to waking 4–5 s in, and so may ours in
-  "deep": it has Canonical's config, so it should default to "deep" too (`/sys/power/mem_sleep`
-  reads `s2idle [deep]` on the P16 under Canonical's kernel), and 0004 doesn't touch "deep". Why
-  "deep" wakes is not known. So keep the file until 0004 is tested in suspend-to-idle on the
-  laptop; `check.sh` warns about it
-  meanwhile ([docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md#watching-it-decide), TODO.md).
+  suspend, "deep" and suspend-to-idle alike, 4–5 s in (why "deep" does is not known), unless the
+  kernel command line has `gpiolib_acpi.ignore_wake=NVDA9221:00@20`. With it, suspend-to-idle
+  stayed asleep (1.7 to 36 minutes in the P16's journal of 2026-12-18), but opening the lid no
+  longer wakes the laptop. Keep it: GRUB gives every kernel the same command line (here from
+  `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`), Canonical's kernel needs it, and ours should
+  default to "deep" too (Canonical's config; `s2idle [deep]`), which 0004 doesn't touch. With it,
+  0004's ops do nothing and ours suspends like Canonical's; without it, 0004 should keep
+  suspend-to-idle asleep and let the lid wake it, untested so far
+  ([docs/ec-s2idle-test.md](docs/ec-s2idle-test.md), TODO.md); `check.sh` warns when it is missing.
 - **I2C DMA.** On some boots the SoC's I2C DMA hangs transfers to the P16's keyboard, touchpad,
   touchscreen and hotkey device (it is not the devices; Windows never shows it). 0003 keeps reads
   off that DMA and 0002 retries a probe that still fails for up to 5 minutes. It is a
@@ -256,7 +252,8 @@ metapackages stay ([details](docs/install.md#what---remove-does)).
   rebuild ours on it ([docs/rebase.md](docs/rebase.md)). A new upload under the same ABI
   (7.0.0-2027.29, say) keeps the release name `7.0.0-2027-nvidia-bos`, so ours stays first.
 - **NVIDIA**: Ubuntu updates `nvidia-dkms-620-open` with the user space and DKMS rebuilds for our
-  kernel. Run `install.sh` again afterwards to keep the nvidia-persistenced unit in step.
+  kernel. Run `install.sh` again afterwards: it keeps the nvidia-persistenced unit in step and
+  refreshes every initramfs, ours included ([docs/install.md](docs/install.md#updates)).
 - **This kernel**: each new release (`N1X_REVISION` raised, or a new Canonical base) is a new
   package name. `sudo bash scripts/install.sh` installs it next to the previous one and it sorts
   above it. After a good boot, purge the old one by its release, never the running kernel

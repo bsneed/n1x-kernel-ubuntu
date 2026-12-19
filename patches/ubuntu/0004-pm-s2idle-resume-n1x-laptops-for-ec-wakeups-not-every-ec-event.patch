@@ -162,8 +162,9 @@ What this does:
   while the lock is held: user space is frozen from before ->begin()
   to after ->end(). None runs on the suspend or resume path of the N1x
   laptops: power_wrap, the FF-A EC (nvidia-ffa-ec), mt-eint, i2c-hid,
-  mt65xx I2C, pciehp, USB4 and NVIDIA's 620.73.04 open module take it
-  nowhere, Notify handlers only queue hotplug work, and probing is
+  mt65xx I2C, pciehp, USB4 and NVIDIA's open module (620.85.02, the
+  version DKMS builds for this kernel, searched) take it nowhere,
+  Notify handlers only queue hotplug work, and probing is
   blocked from dpm_prepare() to dpm_complete(). A probe still running
   when ->begin() takes the lock could queue acpi_scan_clear_dep_fn()
   before dpm_prepare() waits for async work: that work then waits for
@@ -178,8 +179,11 @@ Nothing changes on other machines: x86 has sleep.c's ops and doesn't
 build power_wrap; other arm64 ACPI systems and the GB10 desktops
 register no ops, and acpi_s2idle_wakeup() stays false there. On an N1x
 laptop booted with gpiolib_acpi.ignore_wake=NVDA9221:00@20 the EC IRQ
-is no wakeup source, so suspend works as before; drop that parameter
-with this kernel. Canonical's kernel defaults to "deep" sleep (PSCI
+is no wakeup source, so suspend works as before. Keep that parameter
+while any kernel that is booted needs it: GRUB gives every kernel the
+same command line, and without it Canonical's kernel wakes 4 to 5 s
+into every suspend, "deep" included, which this patch doesn't touch.
+Canonical's kernel defaults to "deep" sleep (PSCI
 SYSTEM_SUSPEND) on these laptops: the ops act only when
 suspend-to-idle is chosen (mem_sleep_default=s2idle, or s2idle written
 to /sys/power/mem_sleep). PSCI's suspend ops have no ->begin(), so the

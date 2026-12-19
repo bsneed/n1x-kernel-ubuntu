@@ -50,8 +50,14 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
    it (the unreleased kernels 7.3.0-n1x3 and n1x4 loaded i2c-hid early from the initramfs); the
    probe retry in `patches/ubuntu/0002` replaces it
    ([i2c-hid-probe-retry.md](i2c-hid-probe-retry.md)). A file of that name you wrote yourself is
-   left alone, with a warning. Then it refreshes every initramfs, since the kernel loads the
-   NVIDIA modules from there.
+   left alone, with a warning. Then it refreshes every initramfs (`update-initramfs -u -k all`),
+   so each one is built from the modules now installed for its kernel, the NVIDIA ones from DKMS
+   included. Ubuntu 26.04 makes the initramfs with dracut (rtx24 has dracut 110-11ubuntu0.1 and no
+   `initramfs-tools`), and `update-initramfs` there is dracut's wrapper, so initramfs-tools hooks
+   such as `nvidia-kernel-common-620`'s `framebuffer-nvidia` don't run. dracut's `drm` module takes
+   only `drivers/gpu/drm` modules, and on rtx24 NVIDIA loads after the switch to the root file
+   system (journal: root at 1.67 s, NVRM at 6.03 s), so from `/lib/modules`; the initramfs itself
+   (root-only) was not read.
 5. Writes `/etc/systemd/system/nvidia-persistenced.service` when Ubuntu's unit needs it.
    `nvidia-compute-utils-620`'s unit (620.85.02 too) says
    `Before=systemd-backlight@backlight:nvidia_0.service` but runs after `sysinit.target`, which
@@ -101,8 +107,8 @@ Canonical's kernel, its prebuilt NVIDIA modules (which also provide `nvidia-dkms
 and the nvidia-persistenced override if `install.sh` wrote them, refreshes every initramfs, runs
 `update-grub` (GRUB then boots Canonical's newest kernel) and deletes
 `/var/lib/n1x-kernel-ubuntu`. Before the purge it takes DKMS's NVIDIA builds for our kernels
-off (`dkms unbuild`), which the kernel's removal doesn't (see Updates). It warns if it removed the running kernel: reboot then. It also
-refuses a 7.3 install, as `install.sh` does.
+off (`dkms unbuild`), which the kernel's removal doesn't (see Updates). It warns if it removed
+the running kernel: reboot then. It also refuses a 7.3 install, as `install.sh` does.
 
 ## Updates
 
@@ -111,8 +117,12 @@ refuses a 7.3 install, as `install.sh` does.
   `apt full-upgrade` never removes ours (they were installed from files, so no metapackage
   depends on them, and `apt autoremove` keeps them).
 - **NVIDIA**: Ubuntu updates `nvidia-dkms-620-open` together with the user space, and DKMS
-  rebuilds the modules for our kernel. Run `install.sh` again after an NVIDIA update to keep
-  the nvidia-persistenced override in step.
+  rebuilds the modules for our kernel. Run `install.sh` again after an NVIDIA update. It keeps
+  the nvidia-persistenced override in step, and it refreshes every initramfs, ours included
+  (`update-initramfs -u -k all`), which the update itself may not do: a plain `update-initramfs
+  -u` (the trigger's) regenerates only the newest kernel's by default, which is Canonical's once
+  its next ABI is installed. If our initramfs carries the NVIDIA modules, a stale one would hold
+  the old `nvidia.ko`.
 - **This kernel**: a `patches/ubuntu` patch or a config change goes with `N1X_REVISION` raised
   in `sources`; a new Canonical upload goes with `CANONICAL_VERSION` and the other pins, and
   `N1X_REVISION` back at 1. Each is a new package name, so it installs next to the previous

@@ -6,8 +6,9 @@ applies to Canonical's `linux-nvidia-bos` 7.0.0-2027.28 (upstream 7.0.14), the b
 packaging; it was first written for kernel.org 7.3 with Omarchy's patches (PR #5, reviewed in
 [docs/reviews/2026-11-30-ec-s2idle-wake-*](reviews/), which describe that version), and
 [ported](#the-port-to-canonicals-kernel) with one change. **Status:** compiled against Canonical's
-config, and tested against a model of the kernel (below); not run on a P16 with either kernel, so
-whether suspend-to-idle now holds on the laptop is not known.
+config, and tested against a model of the kernel ([ec-s2idle-test.md](ec-s2idle-test.md#tests));
+not run on a P16 with either kernel, so whether suspend-to-idle now holds on the laptop is not
+known. How to test it there is in [ec-s2idle-test.md](ec-s2idle-test.md).
 
 ## What goes wrong
 
@@ -19,9 +20,10 @@ and so on for as long as the laptop is left alone:
 PM: Triggering wakeup from IRQ 72
 ```
 
-IRQ 72 is `mt-eint` 20, "ACPI:Event": the EC's event line, `GpioInt (Edge, ActiveLow,
-ExclusiveAndWake)` on pin 20 of the GPIO controller `NVDA9221:00` (`\_SB.GIO0._AEI`). The firmware
-handles it in `\_SB.GIO0._EVT`. Traced in AML, the wake above is:
+IRQ 72 (7.3's number; the same line is IRQ 69 on Canonical's kernel) is `mt-eint` 20,
+"ACPI:Event": the EC's event line, `GpioInt (Edge, ActiveLow, ExclusiveAndWake)` on pin 20 of the
+GPIO controller `NVDA9221:00` (`\_SB.GIO0._AEI`). The firmware handles it in `\_SB.GIO0._EVT`.
+Traced in AML, the wake above is:
 
 ```
 IRQ 72 -> \_SB.GIO0._EVT(0x14) -> FFA0.ERST(), Sleep(100), FFA0.EWAK()
@@ -37,8 +39,8 @@ Canonical's 7.0.0-2027-nvidia-bos does the same on that P16 (rtx24's journal, re
 2026-12-18): in a boot without the workaround below, every suspend, three "deep" and one
 suspend-to-idle, each started by closing the lid, ended 4 to 5 s after it started; in the next
 boot, with it, three suspend-to-idle lasted 1 min 40 s, 4 min 40 s and 36 min. The wake IRQ isn't
-in that journal (`pm_debug_messages` was off), so that it was IRQ 72 there too is inferred, not
-seen.
+in that journal (`pm_debug_messages` was off), so that it was the EC's line there too (Linux IRQ 69
+on Canonical's kernel: `mt-eint` 20 in rtx24's `/proc/interrupts`) is inferred, not seen.
 
 The same `_AEI` declares a second wake-capable event (BIOS 300 tables; on BIOS 305 Canonical's
 kernel requests it too: `mt-eint 95 Edge ACPI:Event` in rtx24's `/proc/interrupts`):
@@ -63,10 +65,16 @@ suspend-to-idle ops there, and `s2idle_loop()` resumes on any wakeup interrupt. 
 notifications (screen off, entry, exit, screen on) from its `suspend_noirq` and `resume_noirq`
 callbacks, which the firmware uses to arm the EC's lid wake.
 
-The workaround so far was `gpiolib_acpi.ignore_wake=NVDA9221:00@20`: the EC's IRQ is no wakeup
-source, the laptop stays asleep (180 s, 177 s of it in the deepest state), but opening the lid no
-longer wakes it. **Remove that parameter with the first kernel that has 0004**; `scripts/check.sh`
-warns while it is there. On rtx24 it is in `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`.
+The workaround is `gpiolib_acpi.ignore_wake=NVDA9221:00@20`: the EC's IRQ is no wakeup source,
+the laptop stays asleep (180 s, 177 s of it in the deepest state), but opening the lid no longer
+wakes it. On rtx24 it is in `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`. **Keep it with
+0004.** GRUB gives every kernel the same command line, and without it Canonical's kernel ends
+every suspend 4–5 s in, "deep" and suspend-to-idle alike. Ours, with Canonical's config, defaults
+to "deep" too, and 0004 does nothing there. While the parameter is set, 0004's ops do nothing
+either, so 0004 takes over only with the parameter off: for its test in suspend-to-idle
+([ec-s2idle-test.md](ec-s2idle-test.md#the-staged-check-on-the-laptop)), and for good only once
+no kernel that is booted needs the parameter. `scripts/check.sh` reports it as OK while it is set
+and warns when it is missing.
 
 ## What 0004 does
 
@@ -171,8 +179,9 @@ the table-load work. On the N1x laptops:
 - The sysfs writers can't run while the lock is held: user space is frozen from before `->begin()`
   to after `->end()`.
 - `power_wrap`, the FF-A EC driver (`nvidia-ffa-ec`), `mt-eint`, i2c-hid, the mt65xx I2C driver,
-  pciehp, USB4 and NVIDIA's 620.73.04 open module call none of them (searched in Canonical's tree,
-  and earlier in the n1x7 tree and the module source).
+  pciehp, USB4 and NVIDIA's open module call none of them (searched in Canonical's tree, in the
+  source of 620.85.02, which DKMS builds for this kernel, and earlier in the n1x7 tree and
+  620.73.04's source).
 - `Notify` handlers, which `->wake()` flushes, only queue hotplug work; nothing on the suspend path
   flushes `kacpi_hotplug_wq`.
 - Probing, the only source of `acpi_dev_clear_dependencies()` on these machines (gpiolib, I2C
@@ -190,62 +199,14 @@ the table-load work. On the N1x laptops:
 | x86 | `power_wrap` isn't built (arm64 only); `sleep.c` owns the s2idle ops and `acpi_s2idle_wakeup()`, unchanged. The genirq change applies (below). |
 | arm64 ACPI without `power_wrap` | No s2idle ops; `acpi_s2idle_wakeup()` stays false. |
 | GB10 desktops (DGX Spark, Ascent GX10) | Same platform id (MT8901) but no `NVDA0200`: `pwrap_s2idle_init()` registers nothing. |
-| N1x laptop in "deep" sleep | Canonical's kernel defaults to "deep" (PSCI `SYSTEM_SUSPEND`), which never runs the suspend-to-idle ops: 0004 changes nothing there. It acts only once suspend-to-idle is chosen (below). |
+| N1x laptop in "deep" sleep | Canonical's kernel defaults to "deep" (PSCI `SYSTEM_SUSPEND`), which never runs the suspend-to-idle ops: 0004 changes nothing there. It acts only once suspend-to-idle is chosen ([ec-s2idle-test.md](ec-s2idle-test.md#watching-it-decide)). |
 | N1x laptops | The ops are registered (MT8901 and `NVDA0200`). |
-| N1x laptop with `gpiolib_acpi.ignore_wake=NVDA9221:00@20`, or with the EC elsewhere | The line is no wake event: the ops do nothing, and suspend works as before 0004 (with `ignore_wake`, the lid still doesn't wake it). |
+| N1x laptop with `gpiolib_acpi.ignore_wake=NVDA9221:00@20`, or with the EC elsewhere | The line is no wake event: the ops do nothing, and suspend works as before 0004 (with `ignore_wake`, the lid still doesn't wake it). This is the P16's state while the parameter stays (above). |
 
 Everywhere: an interrupt whose resend was taken as a wakeup is replayed later instead of being lost
 (genirq). On an N1x laptop with the EC's line one more thing changes: a lid opened or a power
 button `Notify` while the system is going to sleep (after `->prepare()`) now aborts the suspend, as
 on x86.
-
-## Watching it decide
-
-Canonical's kernel suspends to "deep" by default (`/sys/power/mem_sleep` reads `s2idle [deep]`
-on rtx24): choose suspend-to-idle first, for one boot by writing it there, or for good with
-`mem_sleep_default=s2idle` on the kernel command line.
-
-```sh
-echo s2idle | sudo tee /sys/power/mem_sleep
-echo 1 | sudo tee /sys/power/pm_debug_messages
-systemctl suspend
-# ... wait, then open the lid
-journalctl -k -b | grep -E 'Triggering wakeup|ACPI GPIO|EC|suspend-to-idle'
-```
-
-An EC event that it slept through:
-
-```
-PM: Triggering wakeup from IRQ 72
-Handling ACPI GPIO event IRQ 72 (pin 20)
-Rearming ACPI GPIO event IRQ 72 for wakeup
-```
-
-Opening the lid ends with `Wakeup after an EC event`; the keyboard or the power button key with
-`Wakeup not from the EC's event alone`, and pin 0x5F with `ACPI GPIO event IRQ <n> (pin 95) is a
-wakeup` before that. At boot `mtk_pwrap` logs "suspend-to-idle sleeps through the events of the EC
-on NVDA9221:00 pin 20" when it registers the ops.
-
-To check on the laptop (the first kernel with 0004, in suspend-to-idle, without `ignore_wake`), in
-stages, each only after the one before held. Run the long ones with `/sys/power/pm_debug_messages` on and a persistent journal
-(`Storage=persistent` in `journald.conf`), so a resume that never comes leaves the last decision
-on disk for `journalctl -k -b -1`:
-
-1. Suspend with the lid open and closed, on AC and on battery, for several minutes. It must stay
-   asleep (`Rearming ...` lines, no resume) and resume on opening the lid, the keyboard and the
-   power button.
-2. Suspend with the lid closed for 15-30 minutes, then open the lid. The log must show several
-   handled EC events (`Rearming ...` lines) before `Wakeup after an EC event`.
-3. The same for a few hours.
-4. Overnight on battery, lid closed. Note the battery drop and how many EC events were handled.
-
-Whether pin 0x5F is requested shows in `/sys/kernel/debug/gpio` (`NVDA9221:00` line 95) or as a
-second "ACPI:Event" in `/proc/interrupts`.
-
-**Rollback**, if it doesn't wake or misbehaves: boot Canonical's own 7.0.0-2027-nvidia-bos entry,
-or add `gpiolib_acpi.ignore_wake=NVDA9221:00@20` to the command line, or go back to "deep". With
-that parameter the EC's line is no wake event and 0004's suspend-to-idle ops do nothing: suspend
-behaves as on Canonical's kernel with the same parameter (the lid doesn't wake it).
 
 ## The port to Canonical's kernel
 
@@ -266,30 +227,10 @@ version from Canonical's (`drivers/soc/mediatek/power_wrap/` in both). On Canoni
   NULL, -1)` itself, as `pwrap_is_n1x_laptop()` does, and probe calls it after
   `pwrap_lps0_init()`. The same machines get the ops. No other patch is needed under 0004.
 - Without Omarchy's 1113, Canonical's kernel suspends to "deep" by default, where 0004 does
-  nothing; see [Watching it decide](#watching-it-decide).
+  nothing; see [ec-s2idle-test.md](ec-s2idle-test.md#watching-it-decide).
 - Canonical's PSCI suspend ops have no `->begin()`, so the suspend-to-idle `->begin()` that takes
   its place in `platform_suspend_begin()` skips nothing (on 7.3.6 that question doesn't arise:
   suspend-to-idle no longer calls the suspend ops' `->begin()` at all).
-
-## Tests
-
-`tests/t-ec-s2idle.sh` applies 0004 to the fixtures (unmodified copies of Canonical's
-`kernel/irq/pm.c`, `drivers/acpi/device_pm.c`, `drivers/gpio/gpiolib-acpi-core.c` and the
-`power_wrap` files it changes, in `tests/fixtures/linux-nvidia-bos-7.0.0-2027.28/`) and runs its
-functions in
-`tests/ec-s2idle/harness.c`, against a model of the IRQ core (`handle_level_irq()`, which `mt-eint`
-sets for every line, on edge-typed lines: mask and ack first; `mt-eint` masking, edge latching, the
-resend keyed on the trigger type), the PM core's wakeup accounting, `s2idle_loop()` and the P16's
-firmware with both wake events, `acpi_scan_lock` and the hotplug work: housekeeping sleeps; lid,
-power button and low battery resume; the keyboard alone or with an EC event resumes; an EC event
-during `_EVT` is kept and handled once, also when the rearm's resend is delivered during a resume
-for the keyboard; pin 0x5F alone, with the EC, with the EC and the keyboard (three orders), during
-the EC's `_EVT`, and after a replayed EC wakeup resumes with each `_EVT` once and its hotplug work
-after the devices resumed; a wakeup event before the first sleep;
-`ignore_wake`, the EC on another controller, the GB10 (no `NVDA0200`) and other platforms, the GPIO
-controller going away. Mutants of the patch (the trigger forgotten after `_EVT`, no wakeup cancelled, no flag,
-no flush, no gate, no rearm, another event serviced, the wrong line matched, no lock, `IRQS_REPLAY`
-kept, ...) each fail it.
 
 ## Not known, and limits
 
@@ -300,10 +241,11 @@ kept, ...) each fail it.
   every housekeeping event: possibly dozens of times in a long sleep. No earlier kernel did that
   on this firmware; before 0004 `_EVT` ran only after LPS0 exit, and with `ignore_wake` not during
   the sleep at all. x86 does the same with its EC. Whether the firmware keeps the lid wake armed
-  through it is what the staged check above is for. If an EC (FF-A) call wedges inside `->wake()`,
-  the suspending task never leaves `s2idle_loop()`, and the lid and power button report through
-  that same EC: only a forced power-off recovers. The FF-A EC driver bounds its retries (10 ms),
-  but not a call stuck in the secure world.
+  through it is what the staged check
+  ([ec-s2idle-test.md](ec-s2idle-test.md#the-staged-check-on-the-laptop)) is for. If an EC (FF-A)
+  call wedges inside `->wake()`, the suspending task never leaves `s2idle_loop()`, and the lid and
+  power button report through that same EC: only a forced power-off recovers. The FF-A EC driver
+  bounds its retries (10 ms), but not a call stuck in the secure world.
 - Nothing here explains why "deep" also ended 4 to 5 s in on Canonical's kernel; Omarchy's 1113
   says PSCI `SYSTEM_SUSPEND` returns at once on the MT8901 firmware. 0004 doesn't touch "deep".
 - Seen on 2026-12-01, not caused by 0004: a P16 on BIOS 305 running the unpatched 7.3.0-n1x7 with

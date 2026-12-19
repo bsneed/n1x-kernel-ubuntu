@@ -10,8 +10,8 @@ known limitation into the README. What only concerned the 7.3/Omarchy kernels (u
 
 - [ ] **First boot of 7.0.0-2027.28-n1x1 on rtx24.** `bash scripts/check.sh` clean (running
   kernel, GRUB's first entry, NVIDIA 620.85.02 from DKMS, the DKMS fence, the
-  nvidia-persistenced unit, 0002 in i2c-hid; its ignore_wake line WARNs while
-  `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg` is there). Then:
+  nvidia-persistenced unit, 0002 in i2c-hid, and `gpiolib_acpi.ignore_wake` OK, from
+  `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`). Then:
   - 0002's log lines (`probe failed`, `probe retry N succeeded`, `giving up`) over several boots,
     and 0003's (`transfer timeout`, `read N of M bytes`, `DMA channel still running after a
     reset`, the first two at debug level) on a bad boot
@@ -24,14 +24,19 @@ known limitation into the README. What only concerned the 7.3/Omarchy kernels (u
   - boot Canonical's kernel once from GRUB's Advanced options, and once with `grub-reboot`,
     which with `GRUB_DEFAULT=0` should work on 26.04's grub (README, GRUB) but is untried.
 - [ ] **Stage 0004's suspend-to-idle test** on rtx24, as
-  [docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md#watching-it-decide) lays out: choose s2idle
-  (`echo s2idle | sudo tee /sys/power/mem_sleep`), remove
-  `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg` for that test (`sudo update-grub`; it then
-  applies to Canonical's kernel too), `pm_debug_messages` on, a persistent journal
-  (`Storage=persistent`). Minutes with the lid open and closed, on AC and battery; then 15–30
-  minutes, hours, overnight on battery. Then decide whether to make s2idle the default
-  (`mem_sleep_default=s2idle`), and whether the grub.d file can go for good: Canonical's kernel
-  shares the command line and wakes every 4–5 s without it.
+  [docs/ec-s2idle-test.md](docs/ec-s2idle-test.md#the-staged-check-on-the-laptop) lays out:
+  choose s2idle (`echo s2idle | sudo tee /sys/power/mem_sleep`), take `ignore_wake` off for the
+  test only (rename `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg` to `....cfg.off`,
+  `sudo update-grub`; that takes it off Canonical's kernel too, so boot only ours meanwhile),
+  `pm_debug_messages` on, a persistent journal (`Storage=persistent`). Minutes with the lid open
+  and closed, on AC and battery; then 15–30 minutes, hours, overnight on battery. Put the file
+  back afterwards (`sudo update-grub`), whatever the result. Then decide whether to make s2idle
+  the default (`mem_sleep_default=s2idle`).
+- [ ] **When `ignore_wake` could go for good**: only once no kernel that is booted needs it.
+  GRUB gives every kernel the same command line; Canonical's kernel, booted after each of its
+  releases, wakes 4–5 s into every suspend without it, "deep" (the default) included, and 0004
+  doesn't touch "deep" on ours. Recheck at each Canonical release
+  ([docs/rebase.md](docs/rebase.md), step 2) and once "deep" is understood (next item).
 - [ ] **Why "deep" also ended 4–5 s in on Canonical's kernel** (rtx24's journal of 2026-12-18,
   a boot without `ignore_wake`). 0004 doesn't touch "deep". Boot Canonical's kernel without
   `ignore_wake`, with `pm_debug_messages` on, and see which IRQ wakes it; Omarchy's 1113 says

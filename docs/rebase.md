@@ -40,10 +40,12 @@ Run it for a few days if you can: the I2C fault shows on some boots only. What t
   ```
 
 - **Suspend (0004)**: `cat /sys/power/mem_sleep`; whether `power_wrap` or ACPI now registers
-  suspend-to-idle ops; and, without `gpiolib_acpi.ignore_wake=NVDA9221:00@20` on the command
-  line, whether suspend still ends 4–5 s in (`echo 1 | sudo tee /sys/power/pm_debug_messages`,
-  then `journalctl -k -b | grep 'Triggering wakeup'`;
-  [ec-s2idle-wake.md](ec-s2idle-wake.md#watching-it-decide)).
+  suspend-to-idle ops; and, with `gpiolib_acpi.ignore_wake=NVDA9221:00@20` off the command line
+  for this check only, whether suspend, "deep" and suspend-to-idle, still ends 4–5 s in
+  (`echo 1 | sudo tee /sys/power/pm_debug_messages`, then
+  `journalctl -k -b | grep 'Triggering wakeup'`). How to take it off and put it back is in
+  [ec-s2idle-test.md](ec-s2idle-test.md#the-staged-check-on-the-laptop); put it back after. The
+  parameter can go for good only once no kernel that is booted needs it (TODO.md).
 - **RTL8157/RTL8159 (0010–0018)**: does Canonical's r8152 know them?
 
   ```sh
@@ -115,21 +117,44 @@ bash scripts/build.sh --prepare-only --allow-dirty
 downloads and checks the pins, unpacks Canonical's tree into `build/linux-nvidia-bos-<version>/`,
 applies `patches/ubuntu/` in name order and configures, then stops. It stops at the first patch
 that fails, naming it: `NNNN-....patch does not apply (already applied upstream, or no longer
-fits)`. To tell which, try it in reverse:
+fits)`.
+
+Don't tell which on that tree. `apply_patch` (`--forward`) skips a file whose changes are already
+there but still patches the patch's other files, so in `build/` a patch that Canonical carries
+only in part reverses cleanly, and looks carried in full. Unpack a fresh tree instead, apply only
+the patches before it, and try it there in reverse and forward, as dry runs:
 
 ```sh
-patch -d build/linux-nvidia-bos-$V -p1 -R --dry-run --fuzz=0 < patches/ubuntu/NNNN-....patch
+P=patches/ubuntu/NNNN-....patch
+T=/tmp/n1x-carried-$V
+rm -rf "$T"
+dpkg-source --no-copy -x build/dl/linux-nvidia-bos_$V.dsc "$T"
+(cd "$T" && bash debian.nvidia-bos/reconstruct)
+for p in patches/ubuntu/*.patch; do
+	[ "$p" = "$P" ] && break
+	patch -d "$T" -p1 --forward --batch --fuzz=0 --quiet < "$p"
+done
+patch -d "$T" -p1 -R --forward --batch --dry-run --fuzz=0 < "$P"; echo "reverse: $?"
+patch -d "$T" -p1 --forward --batch --dry-run --fuzz=0 < "$P"; echo "forward: $?"
 ```
 
-- **It reverses cleanly: Canonical carries it.** (`apply_patch` uses `--forward`, so it left that
-  patch's files alone.) Delete the patch, its tests and its fixtures, add a line to
+`--forward` keeps `patch` from asking, or from turning a reverse run into a forward one. Each run
+names every file it checks and says which it would skip (`Reversed (or previously applied) patch
+detected`, `Unreversed patch detected`) and which hunks fail.
+
+- **Reverse 0: Canonical carries it.** Only when the whole patch reverses cleanly, every file and
+  every hunk. Delete the patch, its tests and its fixtures, add a line to
   [patches/ubuntu/README.md](../patches/ubuntu/README.md) under the table saying when and why it
   went, and say so in the `N1X_REVISION` note. For 0010–0018, `tests/t-r8152.sh` expects exactly
   that series, so drop the patches Canonical has from `r8152_series` (or the whole test, with its
   `r8152.c` fixture, when all of them went).
-- **It doesn't: it no longer fits.** Refresh it against the new tree, keeping its header, and say
-  what changed in the header and in its doc. Its file in the tree may hold the hunks that did
-  apply; start again from a fresh unpack.
+- **Reverse 1, but some files or hunks reverse cleanly: Canonical carries part of it.** Don't
+  delete it. Rebase it to the hunks that remain: take out what reversed cleanly, keep the rest,
+  and check the result on a fresh tree again (forward 0). Say in its header and its doc what
+  Canonical took and in which version, and drop the tests and fixtures of what went.
+- **Reverse 1 and nothing reverses: it no longer fits.** Refresh it against the new tree, keeping
+  its header, and say what changed in the header and in its doc. Its files in `build/` may hold
+  the hunks that did apply; refresh it against the fresh tree.
 
 Run `--prepare-only` again (it unpacks afresh every time) until every patch applies and
 `config-check.sh` passes; a line of `config/n1x.config` that Canonical changed shows there.
