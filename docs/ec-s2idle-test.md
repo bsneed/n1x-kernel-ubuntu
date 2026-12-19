@@ -33,9 +33,10 @@ Rearming ACPI GPIO event IRQ <n> for wakeup
 Opening the lid ends with `Wakeup after an EC event`; the keyboard or the power button key with
 `Wakeup not from the EC's event alone`, and pin 0x5F with `ACPI GPIO event IRQ <n> (pin 95) is a
 wakeup` before that. At boot `mtk_pwrap` logs "suspend-to-idle sleeps through the events of the EC
-on NVDA9221:00 pin 20" when it registers the ops. With `ignore_wake` set it logs "NVDA9221:00 pin
-20 is no ACPI GPIO wake event: suspend-to-idle resumes on any wakeup" at the first suspend-to-idle
-instead.
+on NVDA9221:00 pin 20" when it registers the ops, on every N1x laptop, `ignore_wake` or not: the
+line only means the ops are registered. With `ignore_wake` set it also logs "NVDA9221:00 pin 20
+is no ACPI GPIO wake event: suspend-to-idle resumes on any wakeup", once per boot, at the first
+suspend-to-idle; 0004 is then inactive.
 
 ## The staged check on the laptop
 

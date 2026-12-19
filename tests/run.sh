@@ -40,10 +40,26 @@ skip() { # skip NAME REASON: a test that cannot run here, counted and reported
 	printf 'SKIP %s: %s\n' "$1" "$2"
 }
 
+# The host tools that change the system. The flow tests (t-*-flow.sh) run the scripts with
+# stand-ins and must never reach one of these on the host: while they run, a logging fake of
+# each is last on PATH, after the host's, and any call to one fails the run.
+HOST_TRAP='apt apt-get dpkg dkms update-grub grub-mkconfig grub-set-default grub-reboot grub-install
+	update-initramfs dracut systemctl mokutil modprobe depmod insmod rmmod kmod reboot shutdown
+	poweroff efibootmgr sudo'
+mkdir "$T/trap"
+for c in $HOST_TRAP; do
+	printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$c" "$T/trap.log" >"$T/trap/$c"
+	chmod +x "$T/trap/$c"
+done
+
 for t in tests/t-*.sh; do
+	hostpath=$PATH
+	[[ $t != *-flow.sh ]] || PATH=$PATH:$T/trap
 	# shellcheck source=/dev/null
 	. "$t"
+	PATH=$hostpath
 done
+eq "no flow test ran a host tool that changes the system" "" "$(cat "$T/trap.log" 2>/dev/null)"
 
 echo "tests: $pass passed, $failed failed, $skipped skipped"
 [[ $failed -eq 0 ]]

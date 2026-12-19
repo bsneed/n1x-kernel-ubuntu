@@ -136,8 +136,8 @@ unset GRUB_FILE GRUB_DROPINS GRUB_CFG
 
 # --- what install.sh never does -------------------------------------------------------------------
 # install.sh's flows run in tests/t-install-flow.sh and t-remove-flow.sh. That it never changes
-# GRUB's default or the kernel command line is checked in its text as well: a call to one of
-# these would go to the host's real tool there, which a test must not run.
+# GRUB's default or the kernel command line is checked in its text as well, for the paths the
+# flows don't take (there a call to one of these is a logged stand-in, never the host's tool).
 eq "install: never sets GRUB_DEFAULT or a default entry" 0 "$(cat scripts/install.sh scripts/lib-steps.sh | grep -c -e 'grub-set-default' -e 'grub-reboot "' -e 'GRUB_DEFAULT=saved' -e 'pci=')"
 unset -f steps
 unset RELEASE TMP APT

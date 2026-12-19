@@ -1,14 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Stand-ins for the system tools scripts/install.sh, check.sh and build.sh run, for the tests
-# that run those scripts whole (tests/t-*-flow.sh). Each is a script in $FLOW/bin, put first on
-# PATH; they keep their state in files under $FLOW:
+# that run those scripts whole (tests/t-*-flow.sh). Each is a script in $FLOW/bin. The scripts
+# run with PATH=$(flow_path): the stand-ins, then $FLOW/host, links to the host tools in
+# FLOW_TOOLS (coreutils, git, dpkg-deb, compressors: run only on files under $FLOW). The host's
+# PATH is not on it, so a tool with neither is "command not found" (and logged), never the
+# host's: no test reaches the host's apt-get, dkms or update-grub, whatever the host has.
+# tests/t-flow-path.sh checks this; tests/run.sh traps any that gets through. The stand-ins
+# keep their state in files under $FLOW:
 #   log            every call that would change the system (apt-get, dkms install/unbuild,
 #                  update-initramfs, update-grub, systemctl, grub-set-default, grub-reboot),
 #                  one line each, as called; grub.cfg-next: what update-grub writes;
 #   dpkg-db        the installed packages, "STATUS name=version" lines (ii, rc, ...);
 #   info/          dpkg's info directory (<pkg>.md5sums), as DPKG_INFO;
 #   sim            what apt-get -s prints; dkms-status: dkms status's lines (bin/dkms.off:
-#                  no dkms until nvidia-dkms-*-open is installed);
+#                  no dkms on PATH, as `command -v dkms` sees it, until nvidia-dkms-*-open
+#                  is installed);
 #   uname-r, arch  uname -r and dpkg --print-architecture; sb: mokutil --sb-state;
 #   modinfo/MODULE.FIELD   what modinfo -n (FIELD n) or -F FIELD prints for MODULE;
 #   fail-NAME      makes a call fail: fail-apt-install, fail-apt-purge, fail-sim,
@@ -16,10 +22,31 @@
 # Sourced by the tests; flow_stubs writes the stand-ins.
 # shellcheck shell=bash
 
-# flow_stubs DIR: the stand-ins in DIR/bin, with an empty state in DIR.
+# The host tools the scripts and stand-ins may run for real: none is a package, boot, module
+# or service manager (none of tests/run.sh's HOST_TRAP).
+FLOW_TOOLS='awk basename bash cat chmod cmp cp cut date diff dirname dpkg-deb env find git
+	gnuinstall grep gzip head id install ln ls md5sum mkdir mktemp mv nproc od paste patch
+	readlink realpath rm sed sha256sum sleep sort stat tail tar tee touch tr true wc xargs xz zstd'
+
+# flow_path: the PATH the scripts run with.
+flow_path() { printf '%s' "$FLOW/bin:$FLOW/host"; }
+
+# A command that is neither a stand-in nor in FLOW_TOOLS: logged to the call log, so that a
+# test sees it, and not found.
+command_not_found_handle() {
+	[[ -z ${FLOW-} || :$PATH: != *":$FLOW/host:"* ]] || echo "not found: $1" >>"$FLOW/log"
+	printf 'bash: %s: command not found\n' "$1" >&2
+	return 127
+}
+export -f command_not_found_handle
+
+# flow_stubs DIR: the stand-ins in DIR/bin, DIR/host, with an empty state in DIR.
 flow_stubs() {
-	local d=$1
-	rm -rf "$d" && mkdir -p "$d/bin" "$d/info" "$d/modinfo"
+	local d=$1 t p
+	rm -rf "$d" && mkdir -p "$d/bin" "$d/host" "$d/info" "$d/modinfo"
+	for t in $FLOW_TOOLS; do
+		p=$(type -P "$t") && ln -s "$p" "$d/host/$t"
+	done
 	: >"$d/log" && : >"$d/dpkg-db" && : >"$d/dkms-status"
 	echo arm64 >"$d/arch" && echo 'SecureBoot disabled' >"$d/sb"
 	_stub "$d" apt-get <<-'EOF'
@@ -179,7 +206,7 @@ flow_grub_cfg() { printf "menuentry 'Ubuntu' {\n\tlinux\t/boot/vmlinuz-%s root=x
 # files in place of the system's; prints its exit status. Its output: $FLOW/out and $FLOW/err.
 flow_install() {
 	# shellcheck disable=SC2016 # expanded by the inner bash
-	env PATH="$FLOW/bin:$PATH" FLOW="$FLOW" DPKG_INFO="$FLOW/info" BOOT_ROOT="$FLOW/boot" PCI_ROOT="$FLOW/pci" \
+	env PATH="$(flow_path)" FLOW="$FLOW" DPKG_INFO="$FLOW/info" BOOT_ROOT="$FLOW/boot" PCI_ROOT="$FLOW/pci" \
 		DMI_PRODUCT="$FLOW/dmi" SB_EFIVAR="$FLOW/no-efivar" LEGACY_STATE="$FLOW/state" LEGACY_PIN="$FLOW/legacy-pin" \
 		NVIDIA_DKMS_CONF="$FLOW/dkms/nvidia.conf" EARLY_DRACUT="$FLOW/dracut/50-i2c-hid-early.conf" \
 		PERSISTENCED_UNIT="$FLOW/no-unit" PERSISTENCED_OVERRIDE="$FLOW/override" \

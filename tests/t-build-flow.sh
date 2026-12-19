@@ -41,8 +41,9 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 			case $(cat "$FLOW/modules" 2>/dev/null) in
 			none) ;;
 			unsigned) sig >"$m/net/a.ko"; printf 'elf\0\0\0' >"$m/net/b.ko" ;;
+			zst-signed) sig >"$m/net/a.ko"; sig | zstd -qc >"$m/net/c.ko.zst" ;;
 			zst-unsigned) sig >"$m/net/a.ko"; printf 'elf, not signed, long enough\n' | zstd -qc >"$m/net/b.ko.zst" ;;
-			*) sig >"$m/net/a.ko"; sig | zstd -qc >"$m/net/c.ko.zst" ;;
+			*) sig >"$m/net/a.ko"; sig >"$m/net/c.ko" ;;
 			esac
 			for p in image headers; do
 				r=$o/../root-$p && rm -rf "$r" && mkdir -p "$r/DEBIAN" "$r/boot"
@@ -86,7 +87,7 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 		EOF
 	}
 	bf() { # bf ARGS...: build.sh's exit status; output in $FLOW/out
-		env PATH="$FLOW/bin:$PATH" FLOW="$FLOW" bash "$B/scripts/build.sh" --jobs 2 "$@" >"$FLOW/out" 2>&1
+		env PATH="$(flow_path)" FLOW="$FLOW" bash "$B/scripts/build.sh" --jobs 2 "$@" >"$FLOW/out" 2>&1
 		echo $?
 	}
 	SRCLOG="dpkg-source --no-copy -x F/repo/build/dl/l_7.0.0-2027.28.dsc F/repo/build/linux-nvidia-bos-7.0.0-2027.28"
@@ -122,7 +123,10 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 	bf_setup && echo none >"$FLOW/modules"
 	eq "build: no modules (staging's aside) stops it" "1|1|1" \
 		"$(bf)|$(grep -c "^no modules (\*.ko, \*.ko.zst, \*.ko.xz, \*.ko.gz) outside drivers/staging under $B/build/obj/debian/linux-image-$R/lib/modules$" "$FLOW/out")|$(grep -c "^ERROR: cannot check the module signatures of linux-image-$R (see above)$" "$FLOW/out")"
+	# Only the .ko.zst cases need zstd (Canonical's modules are .ko.zst).
 	if command -v zstd >/dev/null; then
+		bf_setup && echo zst-signed >"$FLOW/modules"
+		eq "build: signed .ko.zst modules pass, and it packages" "0|$SRCLOG|make olddefconfig|$PKG" "$(bf)|$(flow_log)"
 		bf_setup && echo zst-unsigned >"$FLOW/modules"
 		eq "build: an unsigned .ko.zst stops it" "1|1" "$(bf)|$(grep -c "^ERROR: 1 modules in linux-image-$R are not signed" "$FLOW/out")"
 	else

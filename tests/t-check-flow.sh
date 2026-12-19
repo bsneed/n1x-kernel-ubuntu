@@ -31,7 +31,7 @@ healthy() {
 # chk: check.sh's exit status, then its lines (colour removed), joined with |
 chk() {
 	local out rc
-	out=$(env PATH="$FLOW/bin:$PATH" FLOW="$FLOW" BOOT_ROOT="$FLOW/boot" GRUB_FILE="$FLOW/grub" GRUB_DROPINS="$FLOW/grub.d" \
+	out=$(env PATH="$(flow_path)" FLOW="$FLOW" BOOT_ROOT="$FLOW/boot" GRUB_FILE="$FLOW/grub" GRUB_DROPINS="$FLOW/grub.d" \
 		GRUB_CFG="$FLOW/grub.cfg" SYS_MODULE="$FLOW/sys" DRM_ROOT="$FLOW/drm" PROC_STAT="$FLOW/stat" \
 		NVIDIA_DKMS_CONF="$FLOW/dkms/nvidia.conf" PERSISTENCED_UNIT="$FLOW/no-unit" PERSISTENCED_OVERRIDE="$FLOW/no-override" \
 		DMI_PRODUCT="$FLOW/dmi" IGNORE_WAKE_PARAM="$FLOW/ignore_wake" bash scripts/check.sh 2>&1)
