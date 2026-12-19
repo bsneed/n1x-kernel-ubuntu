@@ -99,7 +99,7 @@ do_install() {
 	foreign=$(nvidia_dkms_status | nvidia_dkms_foreign | sort -u | paste -sd' ') ||
 		die "dkms status -m nvidia failed (see above); nothing was changed"
 	[[ -z $foreign ]] ||
-		warn "DKMS already has the NVIDIA driver for $foreign (from before install.sh); install.sh leaves that alone. sudo dkms unbuild nvidia/$dkver -k <kernel> -a arm64 takes it off, so the kernel uses Canonical's prebuilt modules again"
+		warn "DKMS already has the NVIDIA driver for $foreign (from before install.sh); install.sh leaves that alone. sudo dkms unbuild nvidia/$dkver -k <kernel> -a <its arch in dkms status> takes it off, so the kernel uses Canonical's prebuilt modules again"
 	local k
 	for k in $(legacy_kernels); do
 		warn "$k, a 7.3 n1x kernel, is still installed. GRUB sorts it above every 7.0 kernel, so with GRUB_DEFAULT=0 it, not $RELEASE, boots by default, and it has no NVIDIA driver any more. Purge it: sudo apt purge linux-image-$k linux-headers-$k"

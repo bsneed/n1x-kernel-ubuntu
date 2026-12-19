@@ -43,12 +43,13 @@ nvidia_dkms_conf_drop() {
 # nvidia_for_release VERSION: DKMS's nvidia VERSION (nvidia_dkms_version) built and installed
 # for RELEASE (nvidia-dkms's postinst or the kernel postinst's DKMS hook normally did that
 # already), and modprobe would load it from updates/dkms. Fails, with DKMS's output, if not.
-# It builds for dpkg's architecture name (arm64), as nvidia-dkms's postinst does, not uname's.
+# It builds as the kernel's DKMS hook does, under uname's architecture name (aarch64), where
+# DKMS's kernel removal hook finds it again.
 nvidia_for_release() {
 	local path
 	if ! nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$RELEASE" | awk -v v="$1" '$1 == v && $3 == "installed" { f = 1 } END { exit !f }'; then
 		msg "Building NVIDIA $1 for $RELEASE (DKMS, several minutes)"
-		dkms install -m nvidia -v "$1" -k "$RELEASE" -a "$(dpkg --print-architecture)" || return 1
+		dkms install -m nvidia -v "$1" -k "$RELEASE" || return 1
 	fi
 	path=$(modinfo -k "$RELEASE" -n nvidia 2>/dev/null) || return 1
 	[[ $path == */updates/dkms/* ]] || { warn "modinfo -k $RELEASE nvidia finds $path, not DKMS's module"; return 1; }
@@ -56,8 +57,9 @@ nvidia_for_release() {
 
 # nvidia_dkms_unbuild KERNEL...: DKMS's nvidia builds for KERNEL (ours, about to be purged)
 # taken off. DKMS 3.2.2's kernel removal hook looks for them under uname's architecture
-# (aarch64), but they are under dpkg's (arm64), so it leaves them in /lib/modules/KERNEL and in
-# dkms status. The nvidia module stays added, for the other kernels.
+# (aarch64), where the kernel's own DKMS hook builds; nvidia-dkms's postinst builds under dpkg's
+# (arm64), and the hook leaves those in /lib/modules/KERNEL and in dkms status. The nvidia
+# module stays added, for the other kernels.
 nvidia_dkms_unbuild() {
 	local k v a
 	for k; do

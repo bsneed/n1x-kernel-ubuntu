@@ -79,7 +79,7 @@ else
 fi
 foreign=$(nvidia_dkms_status 2>/dev/null | nvidia_dkms_foreign | sort -u | paste -sd' ')
 if [[ -z $foreign ]]; then OK "Canonical's kernels keep their prebuilt NVIDIA modules (no DKMS build for them)"
-else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms unbuild nvidia/<version> -k <kernel> -a arm64)"; fi
+else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms unbuild nvidia/<version> -k <kernel> -a <arch>, as dkms status shows them)"; fi
 
 if [[ -r $PERSISTENCED_UNIT ]]; then
 	s=$(persistenced_status "$PERSISTENCED_UNIT" "$PERSISTENCED_OVERRIDE")

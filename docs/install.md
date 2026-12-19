@@ -119,8 +119,9 @@ refuses a 7.3 install, as `install.sh` does.
   one and, sorting above it, becomes GRUB's default. Purge an old one by its release, image and
   headers in one command: `sudo apt purge linux-image-7.0.0-2027.28-n1x1
   linux-headers-7.0.0-2027.28-n1x1`. Never purge the running kernel (`uname -r`). The image's
-  removal drops its initramfs and GRUB entry, but not DKMS's NVIDIA build for it: DKMS 3.2.2's
-  `kernel_prerm` looks for it under `uname -m`'s architecture (`aarch64`), while
-  `nvidia-dkms`'s postinst built it under dpkg's (`arm64`), so it stays in `dkms status` and
-  `/lib/modules/<release>/updates/dkms`. Take it off first:
+  removal drops its initramfs and GRUB entry, but not always DKMS's NVIDIA build for it: DKMS
+  3.2.2's `kernel_prerm` looks for it under `uname -m`'s architecture (`aarch64`), which finds
+  a build the kernel's own DKMS hook made, but not one `nvidia-dkms`'s postinst made, under
+  dpkg's (`arm64`); that one stays in `dkms status` and `/lib/modules/<release>/updates/dkms`.
+  Take it off first, with the architecture `dkms status` shows:
   `sudo dkms unbuild nvidia/620.85.02 -k 7.0.0-2027.28-n1x1 -a arm64` (`--remove` does this).
