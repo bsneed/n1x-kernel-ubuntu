@@ -1,4 +1,4 @@
-From bb356c35c64fd8d119ac8c1426c6f687dbf351ff Mon Sep 17 00:00:00 2001
+From eb82c7128076c898b8e3a5af1d5de9b5105329b0 Mon Sep 17 00:00:00 2001
 From: Brandon Sneed <brandon@redf.net>
 Date: Mon, 23 Nov 2026 10:30:00 -0800
 Subject: [PATCH] HID: i2c-hid: retry a failed probe in the background on the
@@ -17,8 +17,8 @@ device (i2c-ASTH0001, 0B05:4543, i2c-1 0x17) and the touchpad
 logs "failed to fetch HID descriptor: -110" (sometimes -6) after
 i2c-mt65xx's 2 s timeout, and i2c-hid gives up on the device for good.
 It happens on cold boots and on restarts, on battery and on the
-charger, so nothing at shutdown causes it. None of Omarchy's patches
-(7.3.6-24) touch i2c-hid-core.c.
+charger, so nothing at shutdown causes it. Canonical's linux-nvidia-bos
+kernel has nothing like it.
 
 The devices answer; the SoC's I2C DMA doesn't. On a bad boot it hangs
 transfers or cuts reads short for as long as the SoC stays in that
@@ -98,6 +98,13 @@ binding it by hand got -110, and the retry then brought it up cleanly
 A device that gave up stays bound to its driver with no hid: to try
 again by hand, unbind it and bind it (a plain bind gets -EBUSY).
 
+Port to Canonical's linux-nvidia-bos 7.0.0-2027.28 (upstream 7.0.14),
+from kernel.org 7.3.6: the code is the same. Only the shutdown hunk was
+redone by hand: 7.0's i2c_hid_core_shutdown() has no panel-follower
+branch (7.3.6's unfollows the panel instead of sending SET_POWER), so
+the check that stops a retry goes before its SET_POWER SLEEP. Panel
+followers never retry, so they still shut down as 7.0 does.
+
 Drop it when upstream i2c-hid retries such probes itself (then build.sh's
 patch -N fails on it), or when NVIDIA or ASUS firmware fixes the SoC's
 I2C DMA fault that 0003 works around.
@@ -108,7 +115,7 @@ Signed-off-by: Brandon Sneed <brandon@redf.net>
  1 file changed, 312 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/hid/i2c-hid/i2c-hid-core.c b/drivers/hid/i2c-hid/i2c-hid-core.c
-index a8a9854..9411bfd 100644
+index 6d407cb..f8312d4 100644
 --- a/drivers/hid/i2c-hid/i2c-hid-core.c
 +++ b/drivers/hid/i2c-hid/i2c-hid-core.c
 @@ -24,6 +24,7 @@
@@ -162,7 +169,7 @@ index a8a9854..9411bfd 100644
  };
  
  static const struct i2c_hid_quirks {
-@@ -158,6 +181,76 @@ static const struct i2c_hid_quirks {
+@@ -152,6 +175,76 @@ static const struct i2c_hid_quirks {
  	{ 0, 0 }
  };
  
@@ -239,7 +246,7 @@ index a8a9854..9411bfd 100644
  /*
   * i2c_hid_lookup_quirk: return any quirks associated with a I2C HID device
   * @idVendor: the 16-bit vendor ID
-@@ -803,6 +896,18 @@ static int i2c_hid_parse(struct hid_device *hid)
+@@ -797,6 +890,18 @@ static int i2c_hid_parse(struct hid_device *hid)
  
  	i2c_hid_dbg(ihid, "Report Descriptor: %*ph\n", rsize, rdesc);
  
@@ -258,7 +265,7 @@ index a8a9854..9411bfd 100644
  	ret = hid_parse_report(hid, rdesc, rsize);
  	if (ret)
  		dbg_hid("parsing report descriptor failed\n");
-@@ -919,7 +1024,7 @@ static int i2c_hid_fetch_hid_descriptor(struct i2c_hid *ihid)
+@@ -913,7 +1018,7 @@ static int i2c_hid_fetch_hid_descriptor(struct i2c_hid *ihid)
  			dev_err(&ihid->client->dev,
  				"failed to fetch HID descriptor: %d\n",
  				error);
@@ -267,7 +274,7 @@ index a8a9854..9411bfd 100644
  		}
  	}
  
-@@ -1075,6 +1180,7 @@ static int __i2c_hid_core_probe(struct i2c_hid *ihid)
+@@ -1069,6 +1174,7 @@ static int __i2c_hid_core_probe(struct i2c_hid *ihid)
  	strscpy(hid->phys, dev_name(&client->dev), sizeof(hid->phys));
  
  	ihid->quirks = i2c_hid_lookup_quirk(hid->vendor, hid->product);
@@ -275,7 +282,7 @@ index a8a9854..9411bfd 100644
  
  	return 0;
  }
-@@ -1227,6 +1333,190 @@ static int i2c_hid_core_register_panel_follower(struct i2c_hid *ihid)
+@@ -1221,6 +1327,190 @@ static int i2c_hid_core_register_panel_follower(struct i2c_hid *ihid)
  	return 0;
  }
  
@@ -466,7 +473,7 @@ index a8a9854..9411bfd 100644
  int i2c_hid_core_probe(struct i2c_client *client, struct i2chid_ops *ops,
  		       u16 hid_descriptor_address, u32 quirks)
  {
-@@ -1259,11 +1549,14 @@ int i2c_hid_core_probe(struct i2c_client *client, struct i2chid_ops *ops,
+@@ -1253,11 +1543,14 @@ int i2c_hid_core_probe(struct i2c_client *client, struct i2chid_ops *ops,
  	ihid->client = client;
  	ihid->wHIDDescRegister = cpu_to_le16(hid_descriptor_address);
  	ihid->is_panel_follower = drm_is_panel_follower(&client->dev);
@@ -481,7 +488,7 @@ index a8a9854..9411bfd 100644
  
  	/* we need to allocate the command buffer without knowing the maximum
  	 * size of the reports. Let's use HID_MIN_BUFFER_SIZE, then we do the
-@@ -1321,6 +1614,8 @@ err_power_down:
+@@ -1315,6 +1608,8 @@ err_power_down:
  	if (!ihid->is_panel_follower)
  		i2c_hid_core_power_down(ihid);
  err_destroy_device:
@@ -490,7 +497,7 @@ index a8a9854..9411bfd 100644
  	hid_destroy_device(hid);
  err_free_buffers:
  	i2c_hid_free_buffers(ihid);
-@@ -1333,6 +1628,7 @@ void i2c_hid_core_remove(struct i2c_client *client)
+@@ -1327,6 +1622,7 @@ void i2c_hid_core_remove(struct i2c_client *client)
  {
  	struct i2c_hid *ihid = i2c_get_clientdata(client);
  	struct hid_device *hid;
@@ -498,7 +505,7 @@ index a8a9854..9411bfd 100644
  
  	/*
  	 * If we're a follower, the act of unfollowing will cause us to be
-@@ -1340,13 +1636,14 @@ void i2c_hid_core_remove(struct i2c_client *client)
+@@ -1334,13 +1630,14 @@ void i2c_hid_core_remove(struct i2c_client *client)
  	 */
  	if (ihid->is_panel_follower)
  		drm_panel_remove_follower(&ihid->panel_follower);
@@ -515,17 +522,17 @@ index a8a9854..9411bfd 100644
  
  	if (ihid->bufsize)
  		i2c_hid_free_buffers(ihid);
-@@ -1357,6 +1654,9 @@ void i2c_hid_core_shutdown(struct i2c_client *client)
+@@ -1351,6 +1648,9 @@ void i2c_hid_core_shutdown(struct i2c_client *client)
  {
  	struct i2c_hid *ihid = i2c_get_clientdata(client);
  
 +	if (i2c_hid_probe_retry_stop(ihid))
 +		return;
 +
- 	/*
- 	 * Like in i2c_hid_core_remove(): if we're a follower, the act of
- 	 * unfollowing will cause us to be powered down. Otherwise we need to
-@@ -1381,6 +1681,9 @@ static int i2c_hid_core_pm_suspend(struct device *dev)
+ 	i2c_hid_set_power(ihid, I2C_HID_PWR_SLEEP);
+ 	free_irq(client->irq, ihid);
+ 
+@@ -1366,6 +1666,9 @@ static int i2c_hid_core_pm_suspend(struct device *dev)
  	if (ihid->is_panel_follower)
  		return 0;
  
@@ -535,7 +542,7 @@ index a8a9854..9411bfd 100644
  	return i2c_hid_core_suspend(ihid, false);
  }
  
-@@ -1392,6 +1695,9 @@ static int i2c_hid_core_pm_resume(struct device *dev)
+@@ -1377,6 +1680,9 @@ static int i2c_hid_core_pm_resume(struct device *dev)
  	if (ihid->is_panel_follower)
  		return 0;
  
@@ -545,7 +552,7 @@ index a8a9854..9411bfd 100644
  	return i2c_hid_core_resume(ihid);
  }
  
-@@ -1403,6 +1709,9 @@ static int i2c_hid_core_pm_restore(struct device *dev)
+@@ -1388,6 +1694,9 @@ static int i2c_hid_core_pm_restore(struct device *dev)
  	if (ihid->is_panel_follower)
  		return 0;
  
@@ -556,5 +563,5 @@ index a8a9854..9411bfd 100644
  
  	return i2c_hid_core_resume(ihid);
 -- 
-2.50.1
+2.53.0
 

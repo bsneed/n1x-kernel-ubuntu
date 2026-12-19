@@ -68,14 +68,15 @@ for p in patches/ubuntu/*.patch; do
 	eq "$n: says when to drop it" 1 "$(grep -c '^Drop it when ' "$p")"
 done
 
-# 0002, i2c-hid's probe retry on the ProArt P16, on 7.3.6's i2c-hid-core.c (the whole file, which
-# Omarchy's patches leave alone).
-K=$T/linux-7.3.6
-cp -R tests/fixtures/linux-7.3.6 "$K"
+# 0002, i2c-hid's probe retry on the ProArt P16, on Canonical's linux-nvidia-bos 7.0.0-2027.28
+# i2c-hid-core.c (the whole file, as its source package has it).
+K=$T/linux-nvidia-bos-7.0.0-2027.28
+cp -R tests/fixtures/linux-nvidia-bos-7.0.0-2027.28 "$K"
 Q=patches/ubuntu/0002-hid-i2c-hid-retry-a-failed-probe-on-the-asus-proart-p16.patch
 C=$K/drivers/hid/i2c-hid/i2c-hid-core.c
-eq "0002 fixture: 7.3.6's i2c-hid-core.c" d5dabe043fa11305dbe61d9eb7e7bcb69a844eac1d0bbb24289087bd46c6fdca \
-	"$(sha256_of tests/fixtures/linux-7.3.6/drivers/hid/i2c-hid/i2c-hid-core.c)"
+eq "0002 fixture: linux-nvidia-bos 7.0.0-2027.28's i2c-hid-core.c" \
+	72210258e92fa1240625d9dd988a516e7eb74906a10bdefe4ab74af366d55bbd \
+	"$(sha256_of tests/fixtures/linux-nvidia-bos-7.0.0-2027.28/drivers/hid/i2c-hid/i2c-hid-core.c)"
 eq "0002: not upstream" 1 "$(grep -c '^n1x-kernel-ubuntu: not upstream\.' "$Q")"
 eq "0002: why we carry it" 1 "$(grep -c '^Why we carry it: ' "$Q")"
 eq "0002: names the four devices" 4 "$(grep -c -e 'i2c-MKB0001, 0B05:4B42' -e 'i2c-313030304B544C49, 222A:5554' \
@@ -100,7 +101,7 @@ stock() {
 }
 stock_was=$(stock)
 eq "0002 fixture: no probe retry yet" 0 "$(grep -c probe_retry "$C")"
-eq "0002 applies after Omarchy" 0 "$(apply_patch "$K" "$Q" >/dev/null 2>&1; echo $?)"
+eq "0002 applies to Canonical's tree" 0 "$(apply_patch "$K" "$Q" >/dev/null 2>&1; echo $?)"
 eq "0002: the DMI table holds only the P16 H7607BA" \
 	'.ident = "ASUS ProArt P16 H7607BA",|DMI_MATCH(DMI_SYS_VENDOR, "ASUS"),|DMI_MATCH(DMI_PRODUCT_NAME, "H7607BA"),|{ }' \
 	"$(fn 'static const struct dmi_system_id i2c_hid_probe_retry_dmi' | grep -e ident -e DMI_MATCH -e '{ }' | tr -d '\t' | paste -sd'|' -)"
@@ -132,14 +133,15 @@ eq "0002 on a tree that has it is not reverted" "" "$(diff "$T/core-retry.c" "$C
 unset -f fn stock parse_check
 unset Q C stock_was quirks_was start_was suspend_was resume_was parse_was register_was
 
-# 0003, i2c-mt65xx on the MT8901, on 7.3.6's i2c-mt65xx.c with Omarchy's patches to it (1000 adds
-# mt8901_compat and its ACPI match, 1095 suspend and resume): the file as build.sh has it when
-# 0003 goes on. What its transfer code does is tested by running it: tests/t-i2c-mt65xx.sh.
+# 0003, i2c-mt65xx on the MT8901, on Canonical's linux-nvidia-bos 7.0.0-2027.28 i2c-mt65xx.c
+# (which has mt8901_compat, its NVDA0200 ACPI match and the pwrap suspend and resume): the file as
+# build.sh has it when 0003 goes on. What its transfer code does is tested by running it:
+# tests/t-i2c-mt65xx.sh.
 Q=patches/ubuntu/0003-i2c-mt65xx-drive-the-mt8901-like-the-windows-driver.patch
 C=$K/drivers/i2c/busses/i2c-mt65xx.c
-eq "0003 fixture: 7.3.6's i2c-mt65xx.c with Omarchy's 1000 and 1095" \
-	55c4d9cfa7ab1d7b73c6c18faf4cf690f7f45881acc0be812a183de78be2a682 \
-	"$(sha256_of tests/fixtures/linux-7.3.6/drivers/i2c/busses/i2c-mt65xx.c)"
+eq "0003 fixture: linux-nvidia-bos 7.0.0-2027.28's i2c-mt65xx.c" \
+	9af020f3c4f753b846da10a8f3cb78103247d80e364c105c717772e65e55e0a8 \
+	"$(sha256_of tests/fixtures/linux-nvidia-bos-7.0.0-2027.28/drivers/i2c/busses/i2c-mt65xx.c)"
 eq "0003: not upstream" 1 "$(grep -c '^n1x-kernel-ubuntu: not upstream\.' "$Q")"
 eq "0003: why we carry it" 1 "$(grep -c '^Why we carry it: ' "$Q")"
 eq "0003: drop it when upstream does it, or firmware fixes the fault" 2 \
@@ -160,7 +162,7 @@ mt8901_was=$(fn 'static const struct mtk_i2c_compatible mt8901_compat = {')
 stock_was=$(fn 'static void mtk_i2c_init_hw(')$(fn 'static irqreturn_t mtk_i2c_irq(')$(fn 'static const struct of_device_id mtk_i2c_of_match')$(fn 'static const struct acpi_device_id mtk_i2c_acpi_match')
 eq "0003 fixture: 13 compatibles, the MT8901's among them" "13 1" "$(compats | grep -c .) $(compats | grep -c '^mt8901_compat$')"
 eq "0003 fixture: none of 0003's fields yet" 0 "$(grep -cE "$new_fields" "$C")"
-eq "0003 applies after Omarchy" 0 "$(apply_patch "$K" "$Q" >/dev/null 2>&1; echo $?)"
+eq "0003 applies after 0002" 0 "$(apply_patch "$K" "$Q" >/dev/null 2>&1; echo $?)"
 eq "0003: the same compatibles" "$compats_was" "$(compats | paste -sd' ' -)"
 eq "0003: every other compatible's initialiser is unchanged" "$others_was" "$(others)"
 eq "0003: mt8901_compat is as it was but for its new fields" "$mt8901_was" \

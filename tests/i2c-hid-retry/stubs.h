@@ -154,7 +154,7 @@ static inline const char *dev_name(const struct device *dev) { return dev->name;
 static inline void device_enable_async_suspend(struct device *dev) { (void)dev; }
 static inline bool device_may_wakeup(struct device *dev) { return dev->can_wakeup && dev->wakeup; }
 static inline bool device_can_wakeup(struct device *dev) { return dev->can_wakeup; }
-/* 7.3's: a no-op on a device that can't wake; it unregisters the wakeup source if there is one */
+/* 7.0's: a no-op on a device that can't wake; it unregisters the wakeup source if there is one */
 static inline void device_wakeup_disable(struct device *dev)
 {
 	if (dev->can_wakeup && dev->wakeup) {
@@ -162,7 +162,7 @@ static inline void device_wakeup_disable(struct device *dev)
 		dev->wakeup_disables++;
 	}
 }
-/* 7.3's: power/wakeup appears with the capability and goes with it */
+/* 7.0's: power/wakeup appears with the capability and goes with it */
 static inline void device_set_wakeup_capable(struct device *dev, bool capable)
 {
 	if (dev->can_wakeup == capable)
