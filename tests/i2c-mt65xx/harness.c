@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * n1x-kernel-ubuntu - runs i2c-mt65xx's transfer code, as patches/ubuntu/0003 leaves it in
- * 7.3.6 with Omarchy's patches, against a fake controller, with the host's C compiler.
+ * Canonical's linux-nvidia-bos 7.0, against a fake controller, with the host's C compiler.
  *
  * Why: which path a message takes (FIFO or DMA), what each failure returns, and in which order
  * a failed DMA transfer resets the channel and gives its buffers back decide whether the

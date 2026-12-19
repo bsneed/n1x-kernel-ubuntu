@@ -1,91 +1,106 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Helpers for scripts/build.sh and scripts/nvidia-dkms.sh: Omarchy's recipe, the checkout's
-# commit, and the DKMS package templates. Sourced, not run; tests/run.sh covers them.
+# Helpers for scripts/build.sh and scripts/nvidia-dkms.sh: Canonical's source package and base
+# config, the checkout's commit, and the (parked) DKMS package templates. Sourced, not run;
+# tests/run.sh covers them.
 # shellcheck shell=bash
 
-# pkgbuild_info RECIPEDIR: reads the recipe's PKGBUILD (in a subshell, as makepkg would for
-# aarch64) and prints what build.sh takes from it, one "key value..." line each:
-#   pkgver 7.3 | rcpatch <_rcpatch or empty> | tarball <file> <sha256> | patch <file> (in order)
-# The patches are every *.patch source except the nvidia-* ones, which belong to its NVIDIA
-# modules, as its prepare() applies them (a "name::url" source is the file "name", .zst dropped).
-# It fails if an architecture's source array (source_aarch64 and the like) holds a *.patch:
-# makepkg merges source_$CARCH into source=() before prepare() runs, which this doesn't model,
-# so such a patch would otherwise be skipped without a word. It refuses one in another
-# architecture's array too, which makepkg ignores on aarch64, rather than tell them apart.
-pkgbuild_info() {
-	# Every name below shares a shell with the sourced PKGBUILD, so it carries a prefix no
-	# recipe uses: a recipe's own "list=(...)" would otherwise break the nameref, and a
-	# readonly or integer "list", "var", "src" or "i" would refuse or mangle our assignments.
-	(cd "$1" && CARCH=aarch64 bash -c '
-		set -e
-		source ./PKGBUILD >/dev/null
-		for __n1x_var in $(compgen -A arrayvar source_); do
-			declare -n __n1x_list=$__n1x_var
-			for __n1x_src in "${__n1x_list[@]}"; do
-				__n1x_src=${__n1x_src%%::*} __n1x_src=${__n1x_src##*/} __n1x_src=${__n1x_src%.zst}
-				if [[ $__n1x_src == *.patch ]]; then
-					printf "the recipe has a patch in %s (%s), and build.sh applies only the patches in source=(). makepkg adds source_aarch64 to source=() before prepare(); it ignores the other architectures\x27 arrays on aarch64, but build.sh refuses a patch in any of them. Read the recipe and, if makepkg applies the patch, make build.sh apply it in makepkg order first\n" "$__n1x_var" "$__n1x_src" >&2
-					exit 1
-				fi
-			done
-			unset -n __n1x_list
-		done
-		printf "pkgver %s\nrcpatch %s\n" "$pkgver" "${_rcpatch:-}"
-		for __n1x_i in "${!source[@]}"; do
-			__n1x_src=${source[__n1x_i]%%::*} __n1x_src=${__n1x_src##*/}
-			[[ $__n1x_src == "${_srcname:-linux-$pkgver}".tar.* && $__n1x_src != *.sign ]] && printf "tarball %s %s\n" "$__n1x_src" "${sha256sums[__n1x_i]:-}"
-		done
-		for __n1x_src in "${source[@]}"; do
-			__n1x_src=${__n1x_src%%::*} __n1x_src=${__n1x_src##*/} __n1x_src=${__n1x_src%.zst}
-			[[ $__n1x_src == *.patch && $__n1x_src != nvidia-* ]] && printf "patch %s\n" "$__n1x_src"
-		done
-		true')
-}
-
-# pkgbuild_prepare_sha256 RECIPEDIR: the SHA-256 of the recipe's prepare() function, from its
-# "prepare() {" line to the first "}" at column 0 after it, both included. build.sh repeats what
-# that prepare() does (the patch order, its checks), so a new pin must not change it unread.
-# Fails if the PKGBUILD has no prepare() or the function never closes at column 0, and if those
-# lines are not the prepare() bash defines (prepare_cut_is_whole). Functions prepare() calls
-# are not hashed.
-pkgbuild_prepare_sha256() {
-	local body
-	body=$(awk '/^(function[ \t]+)?prepare[ \t]*\(\)/ { on = 1 }
-		on { print }
-		on && /^}/ { closed = 1; exit }
-		END { exit !closed }' "$1/PKGBUILD") ||
-		{ printf 'no prepare() { ... } closing at column 0 in %s/PKGBUILD\n' "$1" >&2; return 1; }
-	prepare_cut_is_whole "$1" "$body" || {
-		printf 'the lines from "prepare() {" to the first "}" at column 0 in %s/PKGBUILD are not the prepare() bash defines (a later prepare(), or a "}" at column 0 in a here-document or a quoted string), so their hash would not cover what makepkg runs. Read the recipe and make pkgbuild_prepare_sha256 cut the whole function\n' "$1" >&2
+# dsc_check DSC NAME SHA256 [NAME SHA256...]: fail, saying why, unless the Checksums-Sha256
+# field of the Debian source control file DSC lists exactly these files with these SHA-256 sums
+# (in any order). The pins in ./sources and the .dsc must agree; dpkg-source -x checks the files
+# against the .dsc again.
+dsc_check() {
+	local dsc=$1 want got
+	shift
+	[[ -r $dsc ]] || { printf 'cannot read %s\n' "$dsc" >&2; return 1; }
+	got=$(awk '/^Checksums-Sha256:/ { on = 1; next } on && /^ / { print $1, $3; next } { on = 0 }' "$dsc" | LC_ALL=C sort)
+	want=$(while [[ $# -ge 2 ]]; do printf '%s %s\n' "$2" "$1"; shift 2; done | LC_ALL=C sort)
+	[[ -n $got && $got == "$want" ]] || {
+		printf '%s does not list the files sources pins.\n  it lists: %s\n  sources:  %s\n' "$dsc" \
+			"$(paste -sd' ' <<<"${got:-(no Checksums-Sha256)}")" "$(paste -sd' ' <<<"$want")" >&2
 		return 1
 	}
-	printf '%s\n' "$body" | sha256_of -
 }
 
-# prepare_cut_is_whole RECIPEDIR BODY: whether BODY, evaluated alone, defines the same prepare()
-# as sourcing the recipe's PKGBUILD (in a subshell, as pkgbuild_info does) leaves defined, by
-# `declare -f`. Fails if the PKGBUILD doesn't source, BODY doesn't parse, or either defines no
-# prepare(). Neither prepare() is run. BODY is taken from $1 before the PKGBUILD is sourced
-# (whose "set --" would replace it), and the names are prefixed as in pkgbuild_info.
-prepare_cut_is_whole() {
-	# shellcheck disable=SC2016 # expanded by the inner bash
-	(cd "$1" && CARCH=aarch64 bash -c '
-		__n1x_body=$1
-		source ./PKGBUILD >/dev/null || exit 1
-		__n1x_sourced=$(declare -f prepare) || exit 1
-		__n1x_cut=$(unset -f prepare; eval "$__n1x_body" >/dev/null 2>&1 && declare -f prepare) || exit 1
-		[[ $__n1x_sourced == "$__n1x_cut" ]]' _ "$2")
+# unpack_source DSC DEST: the source package DSC (with its files next to it) unpacked into DEST,
+# which must not exist, as dpkg-source -x does it (format 1.0: the orig tarball, then the diff,
+# which adds Canonical's debian/, debian.master/ and their changes to the kernel), then put
+# right by Canonical's reconstruct script, as their debian/rules clean does before a build.
+unpack_source() {
+	[[ ! -e $2 ]] || { printf '%s exists\n' "$2" >&2; return 1; }
+	dpkg-source --no-copy -x "$1" "$2" >/dev/null || { printf 'dpkg-source -x %s failed\n' "$1" >&2; return 1; }
+	[[ -f $2/Makefile ]] || { printf '%s has no Makefile after dpkg-source -x\n' "$2" >&2; return 1; }
+	reconstruct "$2"
 }
 
-# check_recipe_prepare RECIPEDIR SHA256: fail, saying what to do, unless the recipe's prepare()
-# hashes to SHA256 (OMARCHY_PREPARE_SHA256 in sources).
-check_recipe_prepare() {
+# reconstruct TREE: runs $DEBIAN/reconstruct (DEBIAN from TREE/debian/debian.env) in TREE. A
+# format 1.0 diff carries neither file modes, symlinks nor deletions; Canonical's script puts
+# them back (it is what makes debian/scripts/sign-module executable: without that, the kernel's
+# modules_install skips signing every module, silently). Fails if the tree has no such script.
+reconstruct() {
+	local env=$1/debian/debian.env dir
+	dir=$(sed -n 's/^DEBIAN=//p' "$env" 2>/dev/null)
+	[[ -n $dir && -f $1/$dir/reconstruct ]] ||
+		{ printf '%s names no reconstruct script (%s)\n' "$env" "${dir:-no DEBIAN=}" >&2; return 1; }
+	(cd "$1" && bash "$dir/reconstruct") || { printf '%s/%s/reconstruct failed\n' "$1" "$dir" >&2; return 1; }
+}
+
+# deb_has DEB PATH: true if the package DEB has the file PATH (/boot/vmlinuz-...). Reads the
+# whole listing (grep -q would stop early, and dpkg-deb then dies of SIGPIPE under pipefail).
+deb_has() {
+	dpkg-deb -c "$1" | awk -v p=".$2" '$6 == p { found = 1 } END { exit !found }'
+}
+
+# module_tail FILE: the last 28 bytes of the module FILE (.ko, or .ko.zst, .ko.xz or .ko.gz
+# decompressed, as modules_install signs before it compresses), NULs dropped (bash can't hold
+# them, and the signature's marker has none). Fails if FILE can't be read or decompressed.
+module_tail() {
+	local -a st
+	case $1 in
+	*.zst) zstd -dcq -- "$1" ;;
+	*.xz) xz -dc -- "$1" ;;
+	*.gz) gzip -dc -- "$1" ;;
+	*) cat -- "$1" ;;
+	esac 2>/dev/null | tail -c 28 | tr -d '\0'
+	st=("${PIPESTATUS[@]}")
+	[[ ${st[0]} -eq 0 ]]
+}
+
+# unsigned_modules DIR: the modules (*.ko, *.ko.zst, *.ko.xz, *.ko.gz) under DIR without a
+# module signature, one per line, except those in drivers/staging, which Canonical signs only
+# when listed in its signature-inclusion file. Fails, saying why on stderr, if DIR has no other
+# module (so nothing was checked) or a module can't be decompressed.
+unsigned_modules() {
+	local f t n=0 bad=0
+	while IFS= read -r -d '' f; do
+		n=$((n + 1))
+		# The x keeps the marker's trailing newline through $(...).
+		if ! t=$(module_tail "$f" && echo x); then
+			printf 'cannot read or decompress %s\n' "$f" >&2
+			bad=1
+		elif [[ $t != $'~Module signature appended~\nx' ]]; then
+			printf '%s\n' "$f"
+		fi
+	done < <(find "$1" \( -name '*.ko' -o -name '*.ko.zst' -o -name '*.ko.xz' -o -name '*.ko.gz' \) \
+		! -path '*/drivers/staging/*' -print0)
+	[[ $n -gt 0 ]] || { printf 'no modules (*.ko, *.ko.zst, *.ko.xz, *.ko.gz) outside drivers/staging under %s\n' "$1" >&2; return 1; }
+	return "$bad"
+}
+
+# base_config DEB PATH SHA256 OUT: the file PATH (e.g. the kernel config in a linux-headers
+# .deb) copied out of DEB to OUT. Fails if it is not there or OUT does not have SHA256.
+base_config() {
+	dpkg-deb --fsys-tarfile "$1" | tar -xO "./$2" >"$4" 2>/dev/null ||
+		{ printf '%s has no %s\n' "$1" "$2" >&2; return 1; }
 	local actual
-	actual=$(pkgbuild_prepare_sha256 "$1") || return 1
-	[[ $actual == "$2" ]] || {
-		printf "the recipe's prepare() changed (sha256 %s, sources pins %s). Review the new prepare() against build.sh, then update OMARCHY_PREPARE_SHA256\n" "$actual" "$2" >&2
-		return 1
-	}
+	actual=$(sha256_of "$4")
+	[[ $actual == "$3" ]] || { printf 'checksum mismatch for %s in %s: expected %s, got %s\n' "$2" "$1" "$3" "$actual" >&2; return 1; }
+}
+
+# release_config RELEASE: the config line build.sh adds for RELEASE: /proc/version_signature
+# names this build, not Canonical's (Canonical's own build sets it the same way, to
+# "Ubuntu <version>-<flavour> <kernel version>").
+release_config() {
+	printf 'CONFIG_VERSION_SIGNATURE="n1x-kernel-ubuntu %s"\n' "$1"
 }
 
 # source_commit: the commit of this checkout, with "-dirty" if it has changes or untracked

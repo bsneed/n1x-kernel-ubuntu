@@ -1,202 +1,76 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Tests of grub.sh's /etc/default/grub and grub.cfg helpers.
-# Sourced by tests/run.sh, which defines eq, fails, $T, $P and $OSI.
+# Tests of grub.sh: GRUB's settings as grub-mkconfig sees them, what GRUB_DEFAULT means for our
+# kernel, and the kernel of grub.cfg's first entry.
+# Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
+# shellcheck disable=SC2016 # literal /etc/default/grub text in single quotes
 
-# --- /etc/default/grub -----------------------------------------------------------------------
-cat >"$T/grub" <<'EOF'
-GRUB_DEFAULT=saved
-GRUB_TIMEOUT=5
-GRUB_CMDLINE_LINUX_DEFAULT="quiet splash console=tty0 acpi_osi=\"!Windows 2022\""
+# --- grub_setting: /etc/default/grub, then grub.d/*.cfg in order ---------------------------------
+mkdir -p "$T/gd/grub.d"
+cat >"$T/gd/grub" <<'EOF'
+GRUB_DEFAULT=0
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_TIMEOUT=0
+GRUB_DISTRIBUTOR=`( . /etc/os-release && echo ${NAME} )`
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash console=tty0"
 GRUB_CMDLINE_LINUX=""
 EOF
-eq "get" 'quiet splash console=tty0 acpi_osi=\"!Windows 2022\"' "$(grub_default_get "$T/grub")"
-grub_default_set "$T/grub" "$(cmdline_add_pci "$(grub_default_get "$T/grub")")"
-eq "set writes the line" "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash console=tty0 $OSI $P\"" \
-	"$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$T/grub")"
-eq "set keeps the other lines" 4 "$(wc -l <"$T/grub" | tr -d ' ')"
-eq "set keeps GRUB_CMDLINE_LINUX" 'GRUB_CMDLINE_LINUX=""' "$(grep '^GRUB_CMDLINE_LINUX=' "$T/grub")"
-grub_default_set "$T/grub" "$(cmdline_add_pci "$(grub_default_get "$T/grub")")"
-eq "set twice is idempotent" 1 "$(grep -c "$P" "$T/grub")"
-grub_default_set "$T/grub" "$(cmdline_remove_pci "$(grub_default_get "$T/grub")")"
-eq "set back" 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash console=tty0 acpi_osi=\"!Windows 2022\""' \
-	"$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$T/grub")"
-printf 'GRUB_DEFAULT=0\n' >"$T/grub2"
-eq "get when unset" "" "$(grub_default_get "$T/grub2")"
-grub_default_set "$T/grub2" "$P"
-eq "set appends when unset" "GRUB_CMDLINE_LINUX_DEFAULT=\"$P\"" "$(tail -1 "$T/grub2")"
-printf 'GRUB_CMDLINE_LINUX_DEFAULT="a"\nGRUB_CMDLINE_LINUX_DEFAULT="b"\n' >"$T/grub3"
-eq "get uses the last line" b "$(grub_default_get "$T/grub3")"
-grub_default_set "$T/grub3" c
-eq "set edits the last line" 'GRUB_CMDLINE_LINUX_DEFAULT="a"|GRUB_CMDLINE_LINUX_DEFAULT="c"' \
-	"$(paste -sd'|' "$T/grub3")"
-printf "GRUB_CMDLINE_LINUX_DEFAULT='quiet'\n" >"$T/grub4"
-fails "get rejects single quotes" grub_default_get "$T/grub4"
-fails "get on a missing file" grub_default_get "$T/nope"
-fails "set on a missing file" grub_default_set "$T/nope" x
-eq "set creates no stray file" "" "$(find "$T" -name 'nope*')"
+# rtx24's drop-ins (dgx-desktop-kernel-configuration's nvidia-flavour.cfg among them).
+printf 'GRUB_FLAVOUR_ORDER=nvidia\n' >"$T/gd/grub.d/nvidia-flavour.cfg"
+printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT gpiolib_acpi.ignore_wake=NVDA9221:00@20"\n' >"$T/gd/grub.d/95-n1x-ec-ignore-wake.cfg"
+printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT crashkernel=1G-:0M"\n' >"$T/gd/grub.d/zz-kdump-tools.cfg"
+printf 'GRUB_DEFAULT=7\n' >"$T/gd/grub.d/not-a-cfg.txt"
+gs() { grub_setting "$1" "$T/gd/grub" "$T/gd/grub.d"; }
+eq "setting: GRUB_DEFAULT" 0 "$(gs GRUB_DEFAULT)"
+eq "setting: from a drop-in" nvidia "$(gs GRUB_FLAVOUR_ORDER)"
+eq "setting: drop-ins extend in name order" "quiet splash console=tty0 gpiolib_acpi.ignore_wake=NVDA9221:00@20 crashkernel=1G-:0M" \
+	"$(gs GRUB_CMDLINE_LINUX_DEFAULT)"
+eq "setting: unset" "" "$(gs GRUB_TOP_LEVEL)"
+eq "setting: not from the environment" "" "$(GRUB_TOP_LEVEL=/boot/vmlinuz-x gs GRUB_TOP_LEVEL)"
+eq "setting: a command substitution, as grub-mkconfig runs it" "$(. /etc/os-release 2>/dev/null && echo "${NAME:-}")" "$(gs GRUB_DISTRIBUTOR)"
+printf 'GRUB_DEFAULT=saved\n' >"$T/gd/grub.d/60-default.cfg"
+eq "setting: a later drop-in wins" saved "$(gs GRUB_DEFAULT)"
+rm "$T/gd/grub.d/60-default.cfg"
+eq "setting: only *.cfg drop-ins" 0 "$(gs GRUB_DEFAULT)"
+eq "setting: no files" "" "$(grub_setting GRUB_DEFAULT "$T/none" "$T/none.d")"
+eq "setting: leaves the caller's variables alone" "unset" "$(unset GRUB_DEFAULT; gs GRUB_DEFAULT >/dev/null; echo "${GRUB_DEFAULT:-unset}")"
+unset -f gs
 
-# --- grub.cfg entries ------------------------------------------------------------------------
-U=6c6094c7-bf28-4bf8-946b-1d5cedbd3d22
-cat >"$T/grub.cfg" <<EOF
-menuentry 'Ubuntu' --class ubuntu \$menuentry_id_option 'gnulinux-simple-$U' {
-}
-submenu 'Advanced options for Ubuntu' \$menuentry_id_option 'gnulinux-advanced-$U' {
-	menuentry 'Ubuntu, with Linux 7.3.0-n1x1' --class ubuntu \$menuentry_id_option 'gnulinux-7.3.0-n1x1-advanced-$U' {
-	}
-	menuentry 'Ubuntu, with Linux 7.3.0-n1x1 (recovery mode)' \$menuentry_id_option 'gnulinux-7.3.0-n1x1-recovery-$U' {
-	}
-	menuentry 'Ubuntu, with Linux 7.0.0-1026-nvidia' \$menuentry_id_option 'gnulinux-7.0.0-1026-nvidia-advanced-$U' {
-	}
-	menuentry 'Ubuntu, with Linux 7.0.0-1026-nvidia-64k' \$menuentry_id_option 'gnulinux-7.0.0-1026-nvidia-64k-advanced-$U' {
-	}
-}
-menuentry 'Windows Boot Manager (on /dev/nvme0n1p1)' \$menuentry_id_option 'osprober-efi-803E-D421' {
-}
-EOF
-eq "entry for ours" "gnulinux-advanced-$U>gnulinux-7.3.0-n1x1-advanced-$U" "$(grub_entry_id "$T/grub.cfg" 7.3.0-n1x1)"
-eq "entry for 1026, not its -64k sibling" "gnulinux-advanced-$U>gnulinux-7.0.0-1026-nvidia-advanced-$U" \
-	"$(grub_entry_id "$T/grub.cfg" 7.0.0-1026-nvidia)"
-fails "entry for a missing kernel" grub_entry_id "$T/grub.cfg" 7.0.0-44-generic
-fails "entry needs the dots to match" grub_entry_id "$T/grub.cfg" 7x3x0-n1x1
-fails "entry in a missing grub.cfg" grub_entry_id "$T/none.cfg" 7.3.0-n1x1
+# --- what GRUB_DEFAULT means for RELEASE (D6: install.sh leaves it) -----------------------------
+R=7.0.0-2027.28-n1x1
+eq "default 0: nothing to say" "" "$(grub_default_note 0 "$R")"
+eq "default unset: nothing to say" "" "$(grub_default_note "" "$R")"
+eq "default saved" "GRUB_DEFAULT=saved: GRUB boots the entry saved last (grub-set-default, or GRUB_SAVEDEFAULT=true), not the newest kernel, so it may not boot $R. install.sh leaves that as it is; boot $R with sudo grub-reboot, or make GRUB follow the version order again with GRUB_DEFAULT=0 in /etc/default/grub and sudo update-grub." \
+	"$(grub_default_note saved "$R")"
+eq "default 2" "GRUB_DEFAULT=2: GRUB boots that entry, not the newest kernel, so it may not boot $R. install.sh leaves that as it is; with Ubuntu's GRUB_DEFAULT=0 GRUB boots the newest kernel, which is $R (until Canonical's next kernel)." \
+	"$(grub_default_note 2 "$R")"
+eq "default by title" 1 "$(grub_default_note 'Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-2027-nvidia-bos' "$R" | grep -c "^GRUB_DEFAULT=Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-2027-nvidia-bos: GRUB boots that entry")"
 
-cat >"$T/two.cfg" <<EOF
-submenu 'Advanced options for Ubuntu' \$menuentry_id_option 'gnulinux-advanced-$U' {
-	menuentry 'Ubuntu, with Linux 7.3.6-n1x90' \$menuentry_id_option 'gnulinux-7.3.6-n1x90-advanced-$U' {
-	}
-	menuentry 'Ubuntu, with Linux 7.3.6-n1x9' \$menuentry_id_option 'gnulinux-7.3.6-n1x9-advanced-$U' {
-	}
-	menuentry 'Ubuntu, with Linux 7.3.0-n1x7' \$menuentry_id_option 'gnulinux-7.3.0-n1x7-advanced-$U' {
-	}
+# --- the kernel of grub.cfg's first entry (what GRUB_DEFAULT=0 boots) ----------------------------
+U=1699d65a-ef58-4709-8027-331efb9ab807
+mkgrubcfg() { # mkgrubcfg KERNELRELEASE...: grub.cfg as Ubuntu's 10_linux writes it, newest first
+	printf '### BEGIN /etc/grub.d/00_header ###\nset default="0"\n### END /etc/grub.d/00_header ###\n'
+	printf '### BEGIN /etc/grub.d/10_linux ###\nfunction gfxmode {\n\tset gfxpayload="${1}"\n}\n'
+	printf "menuentry 'Ubuntu' --class ubuntu \$menuentry_id_option 'gnulinux-simple-%s' {\n" "$U"
+	printf '\trecordfail\n\tlinux\t/boot/vmlinuz-%s root=UUID=%s ro quiet splash\n\tinitrd\t/boot/initrd.img-%s\n}\n' "$1" "$U" "$1"
+	printf "submenu 'Advanced options for Ubuntu' \$menuentry_id_option 'gnulinux-advanced-%s' {\n" "$U"
+	local k
+	for k in "$@"; do
+		printf "\tmenuentry 'Ubuntu, with Linux %s' \$menuentry_id_option 'gnulinux-%s-advanced-%s' {\n" "$k" "$k" "$U"
+		printf '\t\tlinux\t/boot/vmlinuz-%s root=UUID=%s ro quiet splash\n\t}\n' "$k" "$U"
+	done
+	printf '}\n### END /etc/grub.d/10_linux ###\n'
 }
-EOF
-eq "entry for 7.3.6-n1x9, not n1x90" "gnulinux-advanced-$U>gnulinux-7.3.6-n1x9-advanced-$U" "$(grub_entry_id "$T/two.cfg" 7.3.6-n1x9)"
-eq "entry for 7.3.0-n1x7 next to 7.3.6" "gnulinux-advanced-$U>gnulinux-7.3.0-n1x7-advanced-$U" "$(grub_entry_id "$T/two.cfg" 7.3.0-n1x7)"
-fails "no entry for 7.3.6-n1x7" grub_entry_id "$T/two.cfg" 7.3.6-n1x7
-
-cat >"$T/ten.cfg" <<EOF
-submenu 'Advanced options for Ubuntu' \$menuentry_id_option 'gnulinux-advanced-$U' {
-	menuentry 'Ubuntu, with Linux 7.3.6-n1x10' \$menuentry_id_option 'gnulinux-7.3.6-n1x10-advanced-$U' {
-	}
-	menuentry 'Ubuntu, with Linux 7.3.6-n1x9' \$menuentry_id_option 'gnulinux-7.3.6-n1x9-advanced-$U' {
-	}
-}
-EOF
-eq "entry for 7.3.6-n1x10 next to n1x9" "gnulinux-advanced-$U>gnulinux-7.3.6-n1x10-advanced-$U" "$(grub_entry_id "$T/ten.cfg" 7.3.6-n1x10)"
-eq "entry for 7.3.6-n1x9 next to n1x10" "gnulinux-advanced-$U>gnulinux-7.3.6-n1x9-advanced-$U" "$(grub_entry_id "$T/ten.cfg" 7.3.6-n1x9)"
-fails "no entry for 7.3.6-n1x1, a prefix of n1x10" grub_entry_id "$T/ten.cfg" 7.3.6-n1x1
-
-# --- GRUB_DEFAULT (the fallback boot needs saved) ---------------------------------------------
-printf 'GRUB_DEFAULT=0\nGRUB_TIMEOUT=5\n' >"$T/gd0"
-cp "$T/gd0" "$T/gd0.before"
-eq "use saved replaces 0" "GRUB_DEFAULT=0" "$(grub_use_saved "$T/gd0")"
-eq "use saved writes saved" "GRUB_DEFAULT=saved|GRUB_TIMEOUT=5" "$(paste -sd'|' "$T/gd0")"
-eq "use saved twice is a no-op" "" "$(grub_use_saved "$T/gd0")"
-eq "get GRUB_DEFAULT" saved "$(grub_var_get "$T/gd0" GRUB_DEFAULT)"
-grub_restore_default "$T/gd0" "$T/gd0.before"
-eq "restore puts 0 back" "GRUB_DEFAULT=0|GRUB_TIMEOUT=5" "$(paste -sd'|' "$T/gd0")"
-printf 'GRUB_DEFAULT=saved\nGRUB_SAVEDEFAULT=true\n' >"$T/gds"
-cp "$T/gds" "$T/gds.before"
-eq "use saved keeps saved" "" "$(grub_use_saved "$T/gds")"
-grub_restore_default "$T/gds" "$T/gds.before"
-eq "restore keeps a saved that was there" "GRUB_DEFAULT=saved|GRUB_SAVEDEFAULT=true" "$(paste -sd'|' "$T/gds")"
-printf 'GRUB_DEFAULT="saved"\n' >"$T/gdq"
-eq "use saved reads a quoted saved" "" "$(grub_use_saved "$T/gdq")"
-printf 'GRUB_TIMEOUT=5\n' >"$T/gdu"
-cp "$T/gdu" "$T/gdu.before"
-eq "use saved when unset" "GRUB_DEFAULT unset" "$(grub_use_saved "$T/gdu")"
-eq "use saved appends when unset" "GRUB_TIMEOUT=5|GRUB_DEFAULT=saved" "$(paste -sd'|' "$T/gdu")"
-grub_restore_default "$T/gdu" "$T/gdu.before"
-eq "restore deletes the line it added" "GRUB_TIMEOUT=5" "$(paste -sd'|' "$T/gdu")"
-printf "GRUB_DEFAULT='Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-1026-nvidia'\n" >"$T/gdn"
-cp "$T/gdn" "$T/gdn.before"
-eq "use saved replaces a named entry" "GRUB_DEFAULT='Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-1026-nvidia'" \
-	"$(grub_use_saved "$T/gdn")"
-grub_restore_default "$T/gdn" "$T/gdn.before"
-eq "restore puts the named entry back" "$(cat "$T/gdn.before")" "$(cat "$T/gdn")"
-grub_use_saved "$T/gd0" >/dev/null
-printf 'GRUB_DEFAULT=2\nGRUB_TIMEOUT=5\n' >"$T/gd0"
-grub_restore_default "$T/gd0" "$T/gd0.before"
-eq "restore keeps a value the user changed since" "GRUB_DEFAULT=2|GRUB_TIMEOUT=5" "$(paste -sd'|' "$T/gd0")"
-# shellcheck disable=SC2016 # a literal $(...) in the file
-printf 'GRUB_DEFAULT=$(echo 0)\n' >"$T/gdx"
-fails "get rejects a command substitution" grub_var_get "$T/gdx" GRUB_DEFAULT
-fails "use saved rejects what it cannot read" grub_use_saved "$T/gdx"
-
-# --- forms grub-mkconfig honours but the plain-line edit would miss ----------------------------
-printf 'GRUB_DEFAULT=0\n  GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\n' >"$T/gi"
-fails "get rejects an indented assignment" grub_default_get "$T/gi"
-printf 'export GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$T/ge"
-fails "get rejects an exported assignment" grub_default_get "$T/ge"
-printf 'GRUB_DEFAULT=0\n\texport GRUB_DEFAULT=saved\n' >"$T/gde"
-fails "GRUB_DEFAULT get rejects an indented export" grub_var_get "$T/gde" GRUB_DEFAULT
-printf '#GRUB_CMDLINE_LINUX_DEFAULT="x"\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$T/gc"
-eq "get ignores a commented-out line" quiet "$(grub_default_get "$T/gc")"
-mkdir -p "$T/grub.d"
-# shellcheck disable=SC2016 # a literal $GRUB_CMDLINE_LINUX_DEFAULT in the file
-printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT crashkernel=2G-4G:320M"\n' >"$T/grub.d/kdump-tools.cfg"
-printf 'GRUB_TIMEOUT=0\n' >"$T/grub.d/10-timeout.cfg"
-printf 'not a cfg\n' >"$T/grub.d/README"
-eq "drop-ins that extend the value are fine" "" "$(grub_dropin_overrides "$T/grub.d" GRUB_CMDLINE_LINUX_DEFAULT)"
-printf 'GRUB_CMDLINE_LINUX_DEFAULT="console=ttyS0"\n' >"$T/grub.d/50-cloudimg-settings.cfg"
-printf 'GRUB_DEFAULT=0\n' >"$T/grub.d/60-default.cfg"
-eq "drop-in that replaces the cmdline" "$T/grub.d/50-cloudimg-settings.cfg: GRUB_CMDLINE_LINUX_DEFAULT=\"console=ttyS0\"" \
-	"$(grub_dropin_overrides "$T/grub.d" GRUB_CMDLINE_LINUX_DEFAULT)"
-eq "drop-in that sets GRUB_DEFAULT" "$T/grub.d/60-default.cfg: GRUB_DEFAULT=0" "$(grub_dropin_overrides "$T/grub.d" GRUB_DEFAULT)"
-eq "no drop-in directory" "" "$(grub_dropin_overrides "$T/no-grub.d" GRUB_DEFAULT)"
-
-# --- the command line grub.cfg got ------------------------------------------------------------
-cat >"$T/linux.cfg" <<EOF
-submenu 'Advanced options for Ubuntu' \$menuentry_id_option 'gnulinux-advanced-$U' {
-	menuentry 'Ubuntu, with Linux 7.3.0-n1x1' --class ubuntu \$menuentry_id_option 'gnulinux-7.3.0-n1x1-advanced-$U' {
-		echo	'Loading Linux 7.3.0-n1x1 ...'
-		linux	/vmlinuz-7.3.0-n1x1 root=UUID=$U ro quiet splash $P \$vt_handoff
-	}
-	menuentry 'Ubuntu, with Linux 7.3.0-n1x1 (recovery mode)' \$menuentry_id_option 'gnulinux-7.3.0-n1x1-recovery-$U' {
-		linux	/vmlinuz-7.3.0-n1x1 root=UUID=$U ro recovery nomodeset
-	}
-	menuentry 'Ubuntu, with Linux 7.0.0-1026-nvidia-64k' \$menuentry_id_option 'gnulinux-7.0.0-1026-nvidia-64k-advanced-$U' {
-		linux	/vmlinuz-7.0.0-1026-nvidia-64k root=UUID=$U ro quiet $P
-	}
-	menuentry 'Ubuntu, with Linux 7.0.0-1026-nvidia' \$menuentry_id_option 'gnulinux-7.0.0-1026-nvidia-advanced-$U' {
-		linux	/vmlinuz-7.0.0-1026-nvidia root=UUID=$U ro quiet splash
-	}
-}
-EOF
-eq "linux line of ours" "		linux	/vmlinuz-7.3.0-n1x1 root=UUID=$U ro quiet splash $P \$vt_handoff" \
-	"$(grub_linux_args "$T/linux.cfg" 7.3.0-n1x1)"
-eq "linux line of 1026, not its -64k sibling" "		linux	/vmlinuz-7.0.0-1026-nvidia root=UUID=$U ro quiet splash" \
-	"$(grub_linux_args "$T/linux.cfg" 7.0.0-1026-nvidia)"
-fails "linux line of a missing kernel" grub_linux_args "$T/linux.cfg" 7.0.0-44-generic
-eq "grub.cfg has our options" 0 "$(cmdline_has_pci "$(grub_linux_args "$T/linux.cfg" 7.3.0-n1x1)"; echo $?)"
-eq "grub.cfg lacks our options" 1 "$(cmdline_has_pci "$(grub_linux_args "$T/linux.cfg" 7.0.0-1026-nvidia)"; echo $?)"
-eq "has pci split over two pci=" 0 "$(cmdline_has_pci "pci=hpbussize=0x80 x pci=realloc,hpmmiosize=32M,hpmmioprefsize=32G"; echo $?)"
-eq "has pci with another value" 1 "$(cmdline_has_pci "pci=hpbussize=0x80,hpmmiosize=32M,hpmmioprefsize=64G"; echo $?)"
-eq "has pci of nothing" 1 "$(cmdline_has_pci ""; echo $?)"
-
-# --- grub.cfg without the submenu (GRUB_DISABLE_SUBMENU=y) ------------------------------------
-cat >"$T/flat.cfg" <<EOF
-function load_video {
-	insmod all_video
-}
-menuentry 'Ubuntu' --class ubuntu \$menuentry_id_option 'gnulinux-simple-$U' {
-}
-menuentry 'Ubuntu, with Linux 7.3.0-n1x1' --class ubuntu \$menuentry_id_option 'gnulinux-7.3.0-n1x1-advanced-$U' {
-}
-menuentry 'Ubuntu, with Linux 7.0.0-1026-nvidia' --class ubuntu \$menuentry_id_option 'gnulinux-7.0.0-1026-nvidia-advanced-$U' {
-}
-EOF
-eq "flat entry for ours" "gnulinux-7.3.0-n1x1-advanced-$U" "$(grub_entry_id "$T/flat.cfg" 7.3.0-n1x1)"
-eq "flat entry for 1026" "gnulinux-7.0.0-1026-nvidia-advanced-$U" "$(grub_entry_id "$T/flat.cfg" 7.0.0-1026-nvidia)"
-cat >"$T/after.cfg" <<EOF
-submenu 'Advanced options for Ubuntu' \$menuentry_id_option 'gnulinux-advanced-$U' {
-	menuentry 'Ubuntu, with Linux 7.0.0-1026-nvidia' \$menuentry_id_option 'gnulinux-7.0.0-1026-nvidia-advanced-$U' {
-	}
-}
-menuentry 'Ubuntu, with Linux 7.3.0-n1x1' \$menuentry_id_option 'gnulinux-7.3.0-n1x1-advanced-$U' {
-}
-EOF
-eq "entry after the submenu has no submenu id" "gnulinux-7.3.0-n1x1-advanced-$U" "$(grub_entry_id "$T/after.cfg" 7.3.0-n1x1)"
-eq "entry in the submenu before it" "gnulinux-advanced-$U>gnulinux-7.0.0-1026-nvidia-advanced-$U" \
-	"$(grub_entry_id "$T/after.cfg" 7.0.0-1026-nvidia)"
+mkgrubcfg 7.0.0-2027.28-n1x1 7.0.0-2027-nvidia-bos >"$T/grub.cfg"
+eq "first entry: ours" 7.0.0-2027.28-n1x1 "$(grub_first_kernel "$T/grub.cfg")"
+mkgrubcfg 7.0.0-2028-nvidia-bos 7.0.0-2027.28-n1x1 7.0.0-2027-nvidia-bos >"$T/grub.cfg"
+eq "first entry: Canonical's next ABI" 7.0.0-2028-nvidia-bos "$(grub_first_kernel "$T/grub.cfg")"
+# Without the submenu (GRUB_DISABLE_SUBMENU=y) the first entry is still the newest kernel.
+{ printf "menuentry 'Ubuntu, with Linux 7.3.6-n1x10' --class ubuntu {\n\tlinux /vmlinuz-7.3.6-n1x10 root=/dev/x ro\n}\n"
+	printf "menuentry 'Ubuntu, with Linux 7.0.0-2027.28-n1x1' {\n\tlinux /vmlinuz-7.0.0-2027.28-n1x1 ro\n}\n"; } >"$T/flat.cfg"
+eq "first entry: a /boot on its own partition (/vmlinuz-...)" 7.3.6-n1x10 "$(grub_first_kernel "$T/flat.cfg")"
+printf "menuentry 'UEFI Firmware Settings' \$menuentry_id_option 'uefi-firmware' {\n\tfwsetup\n}\n" >"$T/nolinux.cfg"
+fails "first entry: none boots Linux" grub_first_kernel "$T/nolinux.cfg"
+fails "first entry: no grub.cfg" grub_first_kernel "$T/none.cfg"
+unset -f mkgrubcfg
+unset R U

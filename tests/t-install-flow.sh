@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Tests of scripts/install.sh as a whole: an install, a re-run, and the refusals, run with
+# stand-ins for apt-get, dpkg, dkms, modinfo, mokutil, update-initramfs and update-grub
+# (tests/lib-flow.sh) on a fake machine; the call log shows what would have changed.
+# tests/t-remove-flow.sh does the same for --remove.
+# Sourced by tests/run.sh, which defines eq, fails, skip and $T.
+# shellcheck shell=bash
+. tests/lib-flow.sh
+if command -v dpkg-deb >/dev/null; then
+	FLOW=$T/flow-install
+	R=$FLOW_REL NV=$FLOW_NV
+	IMG=F/debs/linux-image-${R}_${R}_arm64.deb HDR=F/debs/linux-headers-${R}_${R}_arm64.deb
+	APTI="apt-get -y -q -o Dpkg::Options::=--force-confold"
+	SIM="apt-get -s -q install $IMG $HDR"
+
+	# --- a first install -------------------------------------------------------------------------
+	# rtx24 has no dkms until nvidia-dkms-620-open brings it, and grub.cfg boots Canonical's kernel
+	# until update-grub runs.
+	flow_machine
+	eq "install: simulates, installs with Ubuntu's DKMS package, builds NVIDIA, refreshes, updates GRUB" \
+		"0|$SIM nvidia-dkms-620-open=$NV|$APTI install $IMG $HDR nvidia-dkms-620-open=$NV|dkms install -m nvidia -v 620.85.02 -k $R|update-initramfs -u -k all|update-grub" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
+	eq "install: records that it installed nvidia-dkms-620-open, and keeps DKMS off Canonical's kernels" \
+		"record:nvidia-dkms-620-open nvidia.conf " "$(flow_ours)"
+	eq "install: /etc/dkms/nvidia.conf is there before nvidia-dkms-620-open's postinst builds" "fence:yes" "$(cat "$FLOW/fence")"
+	eq "install: our packages and the DKMS package are installed, Canonical's kernel stays" \
+		"linux-image-7.0.0-2027-nvidia-bos=7.0.0-2027.28 linux-image-$R=$R linux-headers-$R=$R nvidia-dkms-620-open=$NV" \
+		"$(grep -v -e nvidia-utils -e nvidia-kernel-common "$FLOW/dpkg-db" | cut -d' ' -f2 | paste -sd' ')"
+	eq "install: says it is done, and, after update-grub, that GRUB boots ours" "1 1" \
+		"$(grep -c "^==> GRUB boots $R by default" "$FLOW/out") $(grep -c "^Done. Reboot into $R" "$FLOW/out")"
+
+	# --- a re-run: everything is installed already -------------------------------------------------
+	: >"$FLOW/log"
+	eq "re-run: no DKMS package to add (it is installed), no build (DKMS has it)" \
+		"0|$SIM|$APTI install $IMG $HDR|update-initramfs -u -k all|update-grub" "$(flow_install --debs "$FLOW/debs")|$(flow_log)"
+	eq "re-run: the record stays" "record:nvidia-dkms-620-open nvidia.conf " "$(flow_ours)"
+	: >"$FLOW/log" && touch "$FLOW/fail-apt-install"
+	eq "re-run, apt fails: stops, and leaves the working kernel installed" "1|$SIM|$APTI install $IMG $HDR" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
+	eq "re-run, apt fails: says so" "ERROR: the apt transaction failed (see above); fix that and run install.sh again" "$(flow_err)"
+	rm "$FLOW/fail-apt-install"
+	: >"$FLOW/log" && : >"$FLOW/dkms-status" && touch "$FLOW/fail-dkms-install"
+	eq "re-run, NVIDIA doesn't build: stops, and leaves the kernel installed" "1|$SIM|$APTI install $IMG $HDR|dkms install -m nvidia -v 620.85.02 -k $R" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
+	rm "$FLOW/fail-dkms-install" && echo "nvidia/620.85.02, $R, aarch64: installed" >"$FLOW/dkms-status"
+	# The same version rebuilt with other files: apt would take it for installed and skip it.
+	flow_deb "$FLOW/debs" "linux-image-$R" "$R" "/boot/vmlinuz-$R" rebuilt
+	(cd "$FLOW/debs" && sha256sum ./*.deb >SHA256SUMS)
+	: >"$FLOW/log"
+	eq "rebuilt under the same version: stops before apt" "1|" "$(flow_install --debs "$FLOW/debs")|$(flow_log)"
+	eq "rebuilt under the same version: says to raise N1X_REVISION" \
+		"ERROR: linux-image-${R}_${R}_arm64.deb is installed with other files under the same version: raise N1X_REVISION in sources and rebuild" "$(flow_err)"
+
+	# --- a first install that fails: our kernel is taken off again ---------------------------------
+	flow_machine && touch "$FLOW/fail-apt-install"
+	eq "fresh, apt fails: purges our kernel again" \
+		"1|$SIM nvidia-dkms-620-open=$NV|$APTI install $IMG $HDR nvidia-dkms-620-open=$NV|$APTI purge linux-image-$R linux-headers-$R" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
+	flow_machine && touch "$FLOW/fail-dkms-install"
+	eq "fresh, NVIDIA doesn't build: purges our kernel again, before the initramfs and GRUB" \
+		"1|$SIM nvidia-dkms-620-open=$NV|$APTI install $IMG $HDR nvidia-dkms-620-open=$NV|dkms install -m nvidia -v 620.85.02 -k $R|$APTI purge linux-image-$R linux-headers-$R" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
+	eq "fresh, NVIDIA doesn't build: says where DKMS's log is" 1 "$(flow_err | grep -c "^ERROR: the NVIDIA 620.85.02 driver did not build for $R (see above; /var/lib/dkms/nvidia/620.85.02/build/make.log)")"
+	# The early i2c-hid load of n1x3/n1x4 goes before the refresh (so the refresh drops it), on a P16.
+	flow_machine && touch "$FLOW/fail-update-initramfs" && mkdir -p "$FLOW/dracut"
+	printf '# Generated by n1x-kernel-ubuntu (scripts/install.sh)\n' >"$FLOW/dracut/50-i2c-hid-early.conf"
+	eq "update-initramfs fails: stops before GRUB, our early-load drop-in already gone" "1|update-initramfs -u -k all|gone" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log | cut -d'|' -f4-)|$([[ -e $FLOW/dracut/50-i2c-hid-early.conf ]] && echo there || echo gone)"
+	eq "update-initramfs fails: says so" "ERROR: update-initramfs failed (see above; is /boot full?); fix that and run install.sh again, or go back with --remove" "$(flow_err)"
+	flow_machine && touch "$FLOW/fail-update-grub"
+	eq "update-grub fails: says so" "1|update-grub|ERROR: update-grub failed (see above); fix that and run install.sh again, or go back with --remove" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log | cut -d'|' -f5-)|$(flow_err)"
+
+	# --- Ubuntu's DKMS package installed already: install.sh doesn't own it ------------------------
+	flow_machine && echo "ii nvidia-dkms-620-open=$NV" >>"$FLOW/dpkg-db" && mv "$FLOW/bin/dkms.off" "$FLOW/bin/dkms"
+	eq "DKMS package already there: not asked for, not recorded" "0|$SIM|$APTI install $IMG $HDR|nvidia.conf " \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log | cut -d'|' -f1-2)|$(flow_ours)"
+
+	# --- refusals: nothing is changed ---------------------------------------------------------------
+	refused() { # refused NAME ERROR-PATTERN: install.sh failed, changed nothing and said why
+		local rc
+		rc=$(flow_install --debs "$FLOW/debs")
+		eq "$1" "1|$3|none|1" "$rc|$(flow_log)|$(flow_ours)|$(flow_err | grep -c -- "$2")"
+	}
+	flow_machine && echo 'SecureBoot enabled' >"$FLOW/sb"
+	refused "refuses with Secure Boot on" '^ERROR: Secure Boot is on. This kernel is signed with a throwaway build key' ""
+	flow_machine && printf 'VERSION_ID="24.04"\n' >"$FLOW/os-release"
+	refused "refuses another Ubuntu" '^ERROR: Ubuntu 26.04 only$' ""
+	flow_machine && echo amd64 >"$FLOW/arch"
+	refused "refuses another architecture" '^ERROR: arm64 only$' ""
+	flow_machine && rm -r "$FLOW/pci/000f:01:00.0"
+	refused "refuses a machine without an N1x GPU" '^ERROR: no RTX Spark N1X GPU' ""
+	flow_machine && printf 'x' >>"$FLOW/debs/linux-headers-${R}_${R}_arm64.deb"
+	refused "refuses a package that doesn't match SHA256SUMS" '^ERROR: package checksums do not match F/debs/SHA256SUMS$' ""
+	flow_machine && rm "$FLOW/debs/SHA256SUMS"
+	refused "refuses without SHA256SUMS" '^ERROR: missing F/debs/SHA256SUMS$' ""
+	flow_machine && rm "$FLOW/debs/linux-headers-${R}_${R}_arm64.deb"
+	refused "refuses without a package" "^ERROR: missing $HDR (run scripts/build.sh)$" ""
+	flow_machine && touch "$FLOW/legacy-pin"
+	refused "refuses an install of the 7.3 kernels" '^ERROR: this machine has an install of the 7.3 n1x kernels' ""
+	flow_machine && sed -i "s/^ii nvidia-utils-620=.*/ii nvidia-utils-620=620.73.04-0ubuntu0.26.04.1/" "$FLOW/dpkg-db"
+	refused "refuses NVIDIA packages of two versions" '^ERROR: see above; nothing was changed$' ""
+	# What apt would do is checked before anything changes.
+	flow_machine && printf 'Remv linux-image-7.0.0-2027-nvidia-bos [7.0.0-2027.28]\n' >"$FLOW/sim"
+	refused "refuses a transaction that removes Canonical's kernel, after simulating it only" \
+		"^ERROR: apt would also remove linux-image-7.0.0-2027-nvidia-bos; stopping: nothing was changed$" "$SIM nvidia-dkms-620-open=$NV"
+	flow_machine && printf 'Inst nvidia-utils-620 [%s] (620.90.07-0ubuntu1 x [arm64])\n' "$NV" >"$FLOW/sim"
+	refused "refuses a transaction that changes the NVIDIA user space" "^ERROR: apt would also change nvidia-utils-620" "$SIM nvidia-dkms-620-open=$NV"
+	flow_machine && touch "$FLOW/fail-sim"
+	refused "refuses what apt can't do" '^ERROR: apt cannot do this (see above): nothing was changed$' "$SIM nvidia-dkms-620-open=$NV"
+	flow_machine && printf 'BUILD_EXCLUSIVE_KERNEL="^6"\n' >"$FLOW/x" && mkdir -p "$FLOW/dkms" && mv "$FLOW/x" "$FLOW/dkms/nvidia.conf"
+	eq "refuses someone else's /etc/dkms/nvidia.conf, before apt installs" "1|$SIM nvidia-dkms-620-open=$NV|1" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log)|$(flow_err | grep -c '^ERROR: F/dkms/nvidia.conf was not written by install.sh')"
+	flow_machine
+	eq "refuses an unknown option" "1||ERROR: unknown option --bogus (see the header of _)" "$(flow_install --bogus)|$(flow_log)|$(flow_err)"
+
+	# --- warnings that don't stop it ---------------------------------------------------------------
+	flow_machine && touch "$FLOW/boot/vmlinuz-7.3.6-n1x10" && rm "$FLOW/dmi"
+	eq "a 7.3 kernel left, and not a P16: warns, installs" "0|1|1" "$(flow_install --debs "$FLOW/debs")|$(grep -c '^WARNING: 7.3.6-n1x10, a 7.3 n1x kernel, is still installed' "$FLOW/err")|$(grep -c "^WARNING: tested on the ASUS ProArt P16 H7607BA only; this is a machine without $FLOW/dmi" "$FLOW/err")"
+	flow_machine && printf 'GRUB_DEFAULT=saved\n' >"$FLOW/grub"
+	eq "GRUB_DEFAULT=saved: warns before and after, installs" "0|2" "$(flow_install --debs "$FLOW/debs")|$(grep -c '^WARNING: GRUB_DEFAULT=saved: GRUB boots the entry saved last' "$FLOW/err")"
+	unset -f refused
+	unset FLOW R NV IMG HDR APTI SIM
+else
+	skip "install.sh flow" "no dpkg-deb"
+fi

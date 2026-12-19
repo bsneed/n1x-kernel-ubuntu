@@ -2,60 +2,47 @@
 # Pinned inputs of scripts/build.sh. Shell syntax: KEY=value, no spaces.
 # Every download is checked against the SHA-256 here before it is used.
 
-# kernel.org release that Omarchy's recipe builds (pkgver in its PKGBUILD).
-KERNEL_VERSION=7.3.6
-KERNEL_URL=https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.6.tar.xz
-KERNEL_SHA256=8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723
+# Canonical's RTX Spark kernel, linux-nvidia-bos (the kernel rtx24 runs as
+# 7.0.0-2027-nvidia-bos), as a Debian source package from the canonical-nvidia/rtx-spark PPA.
+# build.sh also checks that the .dsc lists exactly CANONICAL_ORIG and CANONICAL_DIFF with these
+# SHA-256 sums, then unpacks them with dpkg-source -x.
+CANONICAL_POOL=https://ppa.launchpadcontent.net/canonical-nvidia/rtx-spark/ubuntu/pool/main/l/linux-nvidia-bos
+CANONICAL_VERSION=7.0.0-2027.28
+CANONICAL_DSC=linux-nvidia-bos_7.0.0-2027.28.dsc
+CANONICAL_DSC_SHA256=46e8d28d141e42865852bda22b80e98401a2b86e65d9e51f90a4ceb526a090bb
+CANONICAL_ORIG=linux-nvidia-bos_7.0.0.orig.tar.gz
+CANONICAL_ORIG_SHA256=c6343795c8c7e4feff55f5b309365c8e0eaf49cd6abcb412e32315313f149536
+CANONICAL_DIFF=linux-nvidia-bos_7.0.0-2027.28.diff.gz
+CANONICAL_DIFF_SHA256=279c9b8b6e16ea1f95f2c1c5c8ba4617d210eb080d0e9b79db47b1006a0ff8c1
 
-# omacom/omarchy-pkgs: linux-omarchy-aarch64 7.3.6-24 (patches, in its source order), master
-# on 2026-12-02.
-OMARCHY_REPO=https://github.com/omacom/omarchy-pkgs.git
-OMARCHY_COMMIT=65a48c661844d827b6271978ac0f7833035aca06
-OMARCHY_RECIPE=pkgbuilds/linux-omarchy-aarch64
-# SHA-256 of the recipe's prepare() function, "prepare() {" to its closing "}" at column 0.
-# build.sh does what that prepare() does (pkgbuild_info, scripts/lib-build.sh) and refuses a
-# recipe whose prepare() hashes differently. Update it only after reading the new prepare()
-# against build.sh. The hash doesn't cover functions prepare() calls: read those too.
-OMARCHY_PREPARE_SHA256=9ec261aba75d7c2903d4418b373ce316b737e1baab8bb0368f6530817085e7fa
+# Base config: Canonical's own config of that kernel, from its headers package
+# (usr/src/linux-headers-7.0.0-2027-nvidia-bos/.config; the same file as rtx24's
+# /boot/config-7.0.0-2027-nvidia-bos).
+BASE_CONFIG_URL=https://ppa.launchpadcontent.net/canonical-nvidia/rtx-spark/ubuntu/pool/main/l/linux-nvidia-bos/linux-headers-7.0.0-2027-nvidia-bos_7.0.0-2027.28_arm64.deb
+BASE_CONFIG_SHA256=98d7d83c69240d49acfcbf189c31005c530a3245d47706944632dfcd11566b55
+BASE_CONFIG_PATH=usr/src/linux-headers-7.0.0-2027-nvidia-bos/.config
+BASE_CONFIG_FILE_SHA256=071df515dd8fda480df50af6914589294277a45759b792fd4d83ab6283011cdb
 
-# Base config: /boot/config-7.0.0-1026-nvidia from Ubuntu's linux-nvidia 7.0.0-1026.27,
-# taken from the headers package (usr/src/linux-headers-7.0.0-1026-nvidia/.config).
-BASE_CONFIG_URL=https://launchpad.net/ubuntu/+archive/primary/+files/linux-headers-7.0.0-1026-nvidia_7.0.0-1026.27_arm64.deb
-BASE_CONFIG_SHA256=f1f75b7a9a721640077a98b6528bb898783939f199c5fe2d6aaae931af3ca66e
-BASE_CONFIG_PATH=usr/src/linux-headers-7.0.0-1026-nvidia/.config
-BASE_CONFIG_FILE_SHA256=d93993d453eeb5aad943d7181b3bbc3b3f078088405c04a3a6511e84b098f255
+# Our revision of this kernel: uname -r is <CANONICAL_VERSION>-n1x<N>, e.g. 7.0.0-2027.28-n1x1.
+# Raise it with every change to the kernel (patches/ubuntu, config): each revision is a new
+# package. It starts again at 1 for each Canonical upload, whose version is in the name.
+# Until 7.3.6-n1x10 this built kernel.org 7.3.x with Omarchy's linux-omarchy-aarch64 recipe,
+# and N counted up across those kernels (1 to 10); the move to Canonical's kernel started over.
+# 1: Canonical's linux-nvidia-bos 7.0.0-2027.28 with patches/ubuntu: 0002 and 0003 ported to
+#    7.0 (0002's shutdown hunk rebased, 0003 unchanged), 0004 from PR #5 (s2idle on N1x laptops
+#    resumes for EC wakeups, not every EC event) ported onto Canonical's power_wrap, and
+#    0010-0018, upstream's RTL8157/RTL8159 support in r8152 (Linux 7.1 and 7.2).
+N1X_REVISION=1
 
-# Our revision of this kernel: uname -r is <kernel>-n1x<N>, e.g. 7.3.0-n1x2. Raise it with
-# every change to the kernel (patches/ubuntu, config): each revision is a new package.
-# 2: patches/ubuntu/0001 (mt7925 reset panic).
-# 3, 4: an i2c-hid shutdown quirk for the ProArt P16 that didn't help (PR #2, never released).
-# 5: patches/ubuntu/0002 (i2c-hid retries a failed probe on the ProArt P16).
-# 6: patches/ubuntu/0003 (i2c-mt65xx drives the MT8901 like the Windows driver does).
-# 7: 0003 reads any length through the FIFO, not only up to 16 bytes.
-# 8: patches/ubuntu/0004 (s2idle on N1x laptops resumes for EC wakeups, not every EC event).
-#    That is PR #5, which 9 does not have.
-# 9: kernel.org 7.3.6 and Omarchy 7.3.6-24; 0001 dropped (7.3.6 has it), 0002 rebased.
-# 10: 0003's error paths (codes, one reset per transfer, DMA stopped before its buffers go
-#     back) and 0002's wakeup while a probe is deferred.
-N1X_REVISION=10
+# The NVIDIA driver branch the N1x needs. install.sh installs Ubuntu's nvidia-dkms-<branch>-open
+# at exactly the version of the NVIDIA user space that is installed, which it reads from dpkg.
+NVIDIA_BRANCH=620
 
-# NVIDIA open kernel modules, built by our DKMS package with patches/nvidia.
-# Ubuntu's NVIDIA user space (nvidia-*-620) must be this upstream version; install.sh pins it.
+# Parked (not built or installed): our patched NVIDIA DKMS package, scripts/nvidia-dkms.sh with
+# patches/nvidia and nvidia-dkms/. Kept for when Omarchy's N1x display fixes are needed again.
 NVIDIA_VERSION=620.73.04
 NVIDIA_URL=https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-620.73.04.tar.xz
 NVIDIA_SHA256=3a107b31b22d6f5c8da34e5e22a66e38ccdb7a92ee23266d0e064d3b9635c93f
-# The Ubuntu revision of that user space this was validated with (resolute-proposed, Nov 2026).
-# install.sh takes any Ubuntu revision of NVIDIA_VERSION; check.sh reports a different one.
-NVIDIA_UBUNTU_VERSION=620.73.04-0ubuntu0.26.04.1
-# Our revision of the DKMS package (nvidia-n1x-dkms-620-open 620.73.04-n1x<N>).
-# The package records the commit it was built from (SOURCE), so a rebuild from a new commit
-# needs a new revision too, or install.sh refuses it as "other files under the same version".
-# 3: no module change, rebuilt for N1X_REVISION 2.
-# 4, 5: no module change, rebuilt for N1X_REVISION 3 and 4 (PR #2, never released).
-# 6: no module change, rebuilt for N1X_REVISION 5.
-# 7: no module change, rebuilt for N1X_REVISION 6.
-# 8: no module change, rebuilt for N1X_REVISION 7.
-# 9: no module change, rebuilt for N1X_REVISION 8.
-# 10: no module change, rebuilt for N1X_REVISION 9.
-# 11: no module change, rebuilt for N1X_REVISION 10.
+# Our revision of that package (nvidia-n1x-dkms-620-open 620.73.04-n1x<N>); 11 was the last
+# one built (for 7.3.6-n1x10).
 NVIDIA_N1X_REVISION=11

@@ -1,219 +1,189 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Tests of lib-build.sh: reading Omarchy's PKGBUILD, the checkout commit, the DKMS templates.
-# Sourced by tests/run.sh, which defines eq, fails, skip, $T, $P and $OSI.
+# Tests of lib-build.sh: Canonical's source package (the .dsc check, dpkg-source -x, patches on
+# the unpacked tree), the base config, build.sh's config line, the checkout's commit, and the
+# parked DKMS package templates. Module signatures: tests/t-modsign.sh; build.sh as a whole:
+# tests/t-build-flow.sh.
+# Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
+# shellcheck disable=SC2016 # literal build.sh text and inner bash scripts in single quotes
 . scripts/lib-build.sh
 
-# --- Omarchy's PKGBUILD (a fixture shaped like linux-omarchy-aarch64's) -------------------------
-mkdir -p "$T/recipe"
-cat >"$T/recipe/PKGBUILD" <<'PKG'
-pkgver=7.3.6
-pkgrel=24
-_major=${pkgver%%.*}
-if [[ $pkgver == *rc* ]]; then
-  _base=${pkgver%rc*}
-  _prev=${_base%.*}.$(( ${_base##*.} - 1 ))
-  _srcname=linux-${_prev%.0}
-  _rcpatch=patch-${pkgver//rc/-rc}
+# --- the .dsc lists exactly the pinned files ---------------------------------------------------
+# Shaped like Canonical's (inline-signed, format 1.0, Checksums-Sha1/-Sha256 and Files).
+O=c6343795c8c7e4feff55f5b309365c8e0eaf49cd6abcb412e32315313f149536
+D=279c9b8b6e16ea1f95f2c1c5c8ba4617d210eb080d0e9b79db47b1006a0ff8c1
+mkdsc() { # mkdsc SHA256-LINES...: a .dsc whose Checksums-Sha256 has those lines
+	printf -- '-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nFormat: 1.0\nSource: linux-nvidia-bos\nVersion: 7.0.0-2027.28\n'
+	printf 'Checksums-Sha1:\n 84ccdabedcb5eb28af56989b6070cfa864a325a9 254937830 linux-nvidia-bos_7.0.0.orig.tar.gz\n'
+	[[ $# -eq 0 ]] || printf 'Checksums-Sha256:\n'
+	[[ $# -eq 0 ]] || printf ' %s\n' "$@"
+	printf 'Files:\n 415e5d4ee110d9415c2901751e6f9c9d 254937830 linux-nvidia-bos_7.0.0.orig.tar.gz\n'
+	printf '\n-----BEGIN PGP SIGNATURE-----\n\niQJPBAEBCgA5FiEErn0x\n-----END PGP SIGNATURE-----\n'
+}
+OL="$O 254937830 linux-nvidia-bos_7.0.0.orig.tar.gz" DL="$D 7306873 linux-nvidia-bos_7.0.0-2027.28.diff.gz"
+PIN=(linux-nvidia-bos_7.0.0.orig.tar.gz "$O" linux-nvidia-bos_7.0.0-2027.28.diff.gz "$D")
+mkdsc "$OL" "$DL" >"$T/good.dsc"
+eq "dsc: lists the pinned files" ok "$(dsc_check "$T/good.dsc" "${PIN[@]}" && echo ok)"
+mkdsc "$DL" "$OL" >"$T/order.dsc"
+eq "dsc: in any order" ok "$(dsc_check "$T/order.dsc" "${PIN[@]}" && echo ok)"
+fails "dsc: another sum for the orig" dsc_check "$T/good.dsc" linux-nvidia-bos_7.0.0.orig.tar.gz 0000 linux-nvidia-bos_7.0.0-2027.28.diff.gz "$D"
+fails "dsc: another sum in the .dsc" dsc_check "$T/good.dsc" linux-nvidia-bos_7.0.0.orig.tar.gz "$D" linux-nvidia-bos_7.0.0-2027.28.diff.gz "$D"
+fails "dsc: another file name" dsc_check "$T/good.dsc" linux-nvidia-bos_7.0.0.orig.tar.xz "$O" linux-nvidia-bos_7.0.0-2027.28.diff.gz "$D"
+mkdsc "$OL" "$DL" "$D 1 linux-nvidia-bos_7.0.0-2027.28.debian.tar.xz" >"$T/extra.dsc"
+fails "dsc: a file sources doesn't pin" dsc_check "$T/extra.dsc" "${PIN[@]}"
+mkdsc "$OL" >"$T/short.dsc"
+fails "dsc: a pinned file it doesn't list" dsc_check "$T/short.dsc" "${PIN[@]}"
+mkdsc >"$T/none.dsc"
+fails "dsc: no Checksums-Sha256" dsc_check "$T/none.dsc" "${PIN[@]}"
+fails "dsc: missing" dsc_check "$T/missing.dsc" "${PIN[@]}"
+eq "dsc: says what it lists and what sources pins" \
+	"$T/extra.dsc does not list the files sources pins.|  it lists: $D linux-nvidia-bos_7.0.0-2027.28.debian.tar.xz $D linux-nvidia-bos_7.0.0-2027.28.diff.gz $O linux-nvidia-bos_7.0.0.orig.tar.gz|  sources:  $D linux-nvidia-bos_7.0.0-2027.28.diff.gz $O linux-nvidia-bos_7.0.0.orig.tar.gz" \
+	"$(dsc_check "$T/extra.dsc" "${PIN[@]}" 2>&1 | paste -sd'|')"
+# The pinned .dsc itself, when build/dl has it (a build was run here).
+if [[ -f build/dl/linux-nvidia-bos_7.0.0-2027.28.dsc ]]; then
+	eq "dsc: Canonical's .dsc lists what sources pins" ok \
+		"$(load_sources && dsc_check build/dl/"$CANONICAL_DSC" "$CANONICAL_ORIG" "$CANONICAL_ORIG_SHA256" "$CANONICAL_DIFF" "$CANONICAL_DIFF_SHA256" && echo ok)"
 else
-  _srcname=linux-$pkgver
+	skip "dsc: Canonical's .dsc" "no build/dl/linux-nvidia-bos_7.0.0-2027.28.dsc (scripts/build.sh downloads it)"
 fi
-echo "noise on stdout"
-source=(
-  https://cdn.kernel.org/pub/linux/kernel/v${_major}.x/${_srcname}.tar.{xz,sign}
-  ${_rcpatch:+https://cdn.kernel.org/pub/linux/kernel/v${_major}.x/stable-review/${_rcpatch}.xz}
-  0010-archlinux-base.patch{,.sig}
-  0110-bore-7.0.0.patch.zst
-  renamed-1070-usb4.patch::https://example.org/download/1070
-  1119-nvme.patch{,.sig}
-  https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-620.73.04.tar.xz
-  nvidia-0003-oled.patch
-  v4l2loopback-0.15.4.tar.gz::https://github.com/v4l2loopback/v4l2loopback/archive/refs/tags/v0.15.4.tar.gz
-  3000-after-nvidia.patch
-)
-source_aarch64=(config.aarch64)
-source_x86_64=(config.x86_64 x86-only.tar.gz)
-sha256sums=('8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723'
-            'SKIP' '1111' 'SKIP' '2222' '3333' '4444' 'SKIP' '5555' '6666' '7777' '8888')
-PKG
-pkgbuild_info "$T/recipe" >"$T/pkginfo"
-eq "pkgbuild: version" "pkgver 7.3.6" "$(grep '^pkgver ' "$T/pkginfo")"
-eq "pkgbuild: no rc patch" "rcpatch " "$(grep '^rcpatch' "$T/pkginfo")"
-eq "pkgbuild: only the kernel tarball, and its sha256" "tarball linux-7.3.6.tar.xz 8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723" \
-	"$(grep '^tarball ' "$T/pkginfo")"
-# As its prepare() does: every *.patch in source order, wherever it is (3000 comes after the NVIDIA
-# sources), but not the nvidia-* ones, the .sig files or the other tarballs.
-eq "pkgbuild: patches in order, .zst and :: handled, nvidia-*, .sig and tarballs left out" \
-	"0010-archlinux-base.patch 0110-bore-7.0.0.patch renamed-1070-usb4.patch 1119-nvme.patch 3000-after-nvidia.patch" \
-	"$(sed -n 's/^patch //p' "$T/pkginfo" | paste -sd' ')"
-# The architecture arrays hold no patch here (config.aarch64, and x86_64's which makepkg ignores
-# on aarch64), so they add nothing and are no reason to refuse.
-eq "pkgbuild: nothing else, nothing from source_aarch64 or source_x86_64" 8 "$(wc -l <"$T/pkginfo" | tr -d ' ')"
-eq "pkgbuild: no config line" "" "$(grep -i config "$T/pkginfo")"
-# A patch in an architecture array: makepkg merges source_$CARCH into source=() before prepare(),
-# which pkgbuild_info doesn't model, so it refuses rather than skip the patch.
-cp "$T/recipe/PKGBUILD" "$T/recipe/PKGBUILD.good"
-for arr in 'source_aarch64=(config.aarch64 9000-arm-only.patch)' \
-	'source_aarch64=(config.aarch64 9000-arm-only.patch.zst)' \
-	'source_aarch64=(renamed-9000.patch::https://example.org/9000 config.aarch64)' \
-	'source_aarch64=(config.aarch64 nvidia-9000-arm-only.patch)' \
-	'source_x86_64=(config.x86_64 https://example.org/a/9000-x86-only.patch)'; do
-	var=${arr%%=*}
-	{ grep -v "^$var=" "$T/recipe/PKGBUILD.good"; printf '%s\n' "$arr"; } >"$T/recipe/PKGBUILD"
-	fails "pkgbuild refuses a patch in an architecture array: $arr" pkgbuild_info "$T/recipe"
-	eq "pkgbuild says which array and patch: $arr" 1 \
-		"$(pkgbuild_info "$T/recipe" 2>&1 >/dev/null | grep -c "the recipe has a patch in $var (.*9000.*\.patch), and build.sh applies only the patches in source=(). makepkg adds source_aarch64 to source=() before prepare(); it ignores the other architectures' arrays on aarch64, but build.sh refuses a patch in any of them")"
-	eq "pkgbuild prints nothing for build.sh to use: $arr" "" "$(pkgbuild_info "$T/recipe" 2>/dev/null || true)"
-done
-cp "$T/recipe/PKGBUILD.good" "$T/recipe/PKGBUILD"
-# The recipe is sourced in the same shell as pkgbuild_info's own variables, so a recipe that
-# uses those names, as arrays, scalars, readonly or integer, must still read the same.
-pkgbuild_info "$T/recipe" >"$T/pkginfo.good"
-for names in 'list=(a b)' 'var=(a b)' 'src=(a b)' 'i=(a b)' 'list=a var=b src=c i=d' \
-	'declare -r list=a var=b src=c i=d' 'declare -ri list=1 var=2 src=3 i=4'; do
-	{ cat "$T/recipe/PKGBUILD.good"; printf '%s\n' "$names"; } >"$T/recipe/PKGBUILD"
-	eq "pkgbuild: a recipe's own names don't collide with ours: $names" "$(cat "$T/pkginfo.good")" \
-		"$(pkgbuild_info "$T/recipe" 2>&1)"
-done
-cp "$T/recipe/PKGBUILD.good" "$T/recipe/PKGBUILD"
-# The rc variant has its own tarball checksum, so the expected line pairs linux-7.3.tar.xz with it.
-sed -i.bak -e 's/^pkgver=7.3.6$/pkgver=7.4rc3/' \
-	-e 's/^sha256sums=(.8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723./sha256sums=('"'"'7300000000000000000000000000000000000000000000000000000000000073'"'"'/' \
-	"$T/recipe/PKGBUILD"
-pkgbuild_info "$T/recipe" >"$T/pkginfo"
-eq "pkgbuild rc: version" "pkgver 7.4rc3" "$(grep '^pkgver ' "$T/pkginfo")"
-eq "pkgbuild rc: rc patch" "rcpatch patch-7.4-rc3" "$(grep '^rcpatch' "$T/pkginfo")"
-eq "pkgbuild rc: tarball of the previous release, with its own sha256" "tarball linux-7.3.tar.xz 7300000000000000000000000000000000000000000000000000000000000073" \
-	"$(grep '^tarball ' "$T/pkginfo")"
-printf 'pkgver=7.3\nsource=(\n' >"$T/recipe/PKGBUILD"
-fails "pkgbuild that does not parse" pkgbuild_info "$T/recipe"
-fails "pkgbuild missing" pkgbuild_info "$T/no-recipe"
+unset -f mkdsc
+unset O D OL DL PIN
 
-# --- the recipe's prepare() (OMARCHY_PREPARE_SHA256) ---------------------------------------------
-mkdir -p "$T/prep"
-prep_fixture() { # prep_fixture BODYLINE TAIL: a PKGBUILD whose prepare() has BODYLINE, then TAIL
-	cat <<PKG
-pkgver=7.3.6
-prepare_dts() {
-  echo "not prepare"
-}
-prepare() {
-  cd \$_srcname
-  for src in "\${source[@]}"; do
-    [[ \$src = *.patch ]] || continue
-  done
-  $1
-}
-$2
-PKG
-}
-prep_fixture 'echo "Setting config..."' 'build() {
-  make
-}' >"$T/prep/PKGBUILD"
-# The same lines cut out independently: from "prepare() {" to the first "}" at column 0.
-H=$(sed -n '/^prepare() {$/,/^}$/p' "$T/prep/PKGBUILD" | sha256_of -)
-eq "prepare: the fixture's prepare() is what the hash is pinned to" bc8f864a0abcc4f4c6b49b7db4ba8d9938a9bd95c358dfe885eac44a0075c6a9 "$H"
-eq "prepare: hash of prepare() alone" "$H" "$(pkgbuild_prepare_sha256 "$T/prep")"
-eq "prepare: a matching pin passes" ok "$(check_recipe_prepare "$T/prep" "$H" && echo ok)"
-prep_fixture 'echo "Setting config..."' '' >"$T/prep/PKGBUILD"
-eq "prepare: nothing after it, same hash" "$H" "$(pkgbuild_prepare_sha256 "$T/prep")"
-prep_fixture 'echo "Setting config..."' 'build() {
-  make -j1
-}
-package() {
-  :
-}' >"$T/prep/PKGBUILD"
-eq "prepare: other functions after it changed, same hash" "$H" "$(pkgbuild_prepare_sha256 "$T/prep")"
-prep_fixture 'echo "Setting config...";  patch -Np1 < ../extra.patch' 'build() {
-  make
-}' >"$T/prep/PKGBUILD"
-eq "prepare: a changed body changes the hash" 1 "$([[ $(pkgbuild_prepare_sha256 "$T/prep") != "$H" ]] && echo 1)"
-fails "prepare: a changed body fails the pin" check_recipe_prepare "$T/prep" "$H"
-eq "prepare: says it changed and what to do" 1 \
-	"$(check_recipe_prepare "$T/prep" "$H" 2>&1 | grep -c "the recipe's prepare() changed (sha256 [0-9a-f]\{64\}, sources pins $H). Review the new prepare() against build.sh, then update OMARCHY_PREPARE_SHA256")"
-printf 'pkgver=7.3.6\nprepare_dts() {\n  :\n}\nbuild() {\n  make\n}\n' >"$T/prep/PKGBUILD"
-fails "prepare: no prepare() (prepare_dts() is not it)" pkgbuild_prepare_sha256 "$T/prep"
-fails "prepare: no prepare() fails the pin" check_recipe_prepare "$T/prep" "$H"
-eq "prepare: says there is none" 1 "$(pkgbuild_prepare_sha256 "$T/prep" 2>&1 | grep -c 'no prepare() { ... } closing at column 0 in')"
-printf 'pkgver=7.3.6\nprepare() {\n  :\n  }\n' >"$T/prep/PKGBUILD"
-fails "prepare: never closed at column 0" pkgbuild_prepare_sha256 "$T/prep"
-fails "prepare: no PKGBUILD" pkgbuild_prepare_sha256 "$T/no-recipe"
-# The other ways bash takes a function definition: "function prepare() {", and "prepare ()" with
-# "{" on the next line. Each is hashed from its first line to its "}".
-printf 'pkgver=7.3.6\nfunction prepare() {\n  echo a\n}\nbuild() {\n  :\n}\n' >"$T/prep/PKGBUILD"
-eq "prepare: function prepare() {" "$(printf 'function prepare() {\n  echo a\n}\n' | sha256_of -)" \
-	"$(pkgbuild_prepare_sha256 "$T/prep")"
-printf 'pkgver=7.3.6\nprepare ()\n{\n  echo a\n}\nbuild() {\n  :\n}\n' >"$T/prep/PKGBUILD"
-eq "prepare: prepare () with { on the next line" "$(printf 'prepare ()\n{\n  echo a\n}\n' | sha256_of -)" \
-	"$(pkgbuild_prepare_sha256 "$T/prep")"
-# Shaped like the pinned recipe's prepare(): braces, a quoted awk program and a { ...; } group,
-# all indented, an echo to stderr, $(<file). The cut is the whole function, so it is accepted.
-cat >"$T/prep/PKGBUILD" <<'PKG'
-pkgver=7.3.6
-source=(a.patch)
-prepare() {
-  cd $_srcname
-  local src
-  for src in "${source[@]}"; do
-    src="${src%%::*}"
-    [[ $src = *.patch && $src != nvidia-* ]] || continue
-    patch -Np1 --fuzz=0 < "../$src"
-  done
-  awk '/^static const struct x \*y\[\] = \{/,/^};/' a.c |
-    grep -q '&z,' ||
-    { echo "2140: missing" >&2; return 1; }
-  echo "Prepared $(<version)"
-}
-build() {
-  make
-}
-PKG
-eq "prepare: the recipe's shape is cut whole" "$(sed -n '/^prepare() {$/,/^}$/p' "$T/prep/PKGBUILD" | sha256_of -)" \
-	"$(pkgbuild_prepare_sha256 "$T/prep")"
-eq "prepare: and passes its pin" ok \
-	"$(check_recipe_prepare "$T/prep" "$(pkgbuild_prepare_sha256 "$T/prep")" && echo ok)"
-# Where the cut is not what bash defines: a second prepare() later (bash keeps the last), and a
-# "}" at column 0 in a here-document or in a quoted multi-line sed script (the cut stops there).
-# Each is refused, with a message, before any hash is printed or compared.
-prep_split() { # prep_split CASE: a PKGBUILD whose prepare() the cut gets wrong
-	case $1 in
-	second) printf 'pkgver=7.3.6\nprepare() {\n  echo a\n}\nbuild() {\n  :\n}\nprepare() {\n  echo b\n}\n' ;;
-	heredoc) printf 'pkgver=7.3.6\nprepare() {\n  cat >x <<EOF\n{\n}\nEOF\n  echo after\n}\n' ;;
-	sed) printf "pkgver=7.3.6\nprepare() {\n  sed -i '/^a/{\n  s/a/b/\n}' x\n  echo after\n}\n" ;;
-	esac
-}
-for c in second heredoc sed; do
-	prep_split "$c" >"$T/prep/PKGBUILD"
-	fails "prepare: refused, the cut is not bash's prepare() ($c)" pkgbuild_prepare_sha256 "$T/prep"
-	eq "prepare: says the cut is not bash's prepare() ($c)" 1 "$(pkgbuild_prepare_sha256 "$T/prep" 2>&1 |
-		grep -c 'the lines from "prepare() {" to the first "}" at column 0 in .*/PKGBUILD are not the prepare() bash defines')"
-	eq "prepare: prints no hash ($c)" "" "$(pkgbuild_prepare_sha256 "$T/prep" 2>/dev/null)"
-	# Even a pin set to the cut's hash doesn't let it through.
-	fails "prepare: refused even when the pin matches the cut ($c)" check_recipe_prepare "$T/prep" \
-		"$(awk '/^prepare\(\)/ { on = 1 } on { print } on && /^}/ { exit }' "$T/prep/PKGBUILD" | sha256_of -)"
-done
-# A PKGBUILD that doesn't source (prepare() cuts cleanly, then a syntax error) is refused too,
-# and so is one whose prepare() text bash never defines (in a branch that isn't taken).
-printf 'pkgver=7.3.6\nprepare() {\n  :\n}\nsource=(\n' >"$T/prep/PKGBUILD"
-fails "prepare: a PKGBUILD that does not source" pkgbuild_prepare_sha256 "$T/prep"
-printf 'pkgver=7.3.6\nif false; then\nprepare() {\n  :\n}\nfi\n' >"$T/prep/PKGBUILD"
-fails "prepare: a prepare() bash does not define" pkgbuild_prepare_sha256 "$T/prep"
-# Defining prepare() is all the check does with it: it never runs.
-printf 'pkgver=7.3.6\nprepare() {\n  touch %s/ran\n}\n' "$T" >"$T/prep/PKGBUILD"
-eq "prepare: one that would leave a file is hashed" "$(sed -n '/^prepare() {$/,/^}$/p' "$T/prep/PKGBUILD" | sha256_of -)" \
-	"$(pkgbuild_prepare_sha256 "$T/prep" 2>/dev/null)"
-eq "prepare: and never run" no "$([[ -e $T/ran ]] && echo yes || echo no)"
-# The recipe is sourced next to the check's own variables and its argument, the cut: a recipe
-# that uses the same names (readonly, so an assignment of ours would fail) or runs "set --"
-# at top level is still checked against the cut it came with.
-for top in 'declare -r sourced=a cut=b body=c' 'declare -ra sourced=(a) cut=(b) body=(c)' 'set -- "prepare() { :; }"'; do
-	printf 'pkgver=7.3.6\nprepare() {\n  echo a\n}\n%s\n' "$top" >"$T/prep/PKGBUILD"
-	eq "prepare: a recipe's own names don't collide with ours: $top" "$(printf 'prepare() {\n  echo a\n}\n' | sha256_of -)" \
-		"$(pkgbuild_prepare_sha256 "$T/prep" 2>&1)"
-	printf 'pkgver=7.3.6\nprepare() {\n  echo a\n}\n%s\nprepare() {\n  echo b\n}\n' "$top" >"$T/prep/PKGBUILD"
-	fails "prepare: a later prepare() is still refused with $top" pkgbuild_prepare_sha256 "$T/prep"
-done
-unset H c names top
+# --- dpkg-source -x of a format 1.0 package, and patches/ubuntu on it ----------------------------
+if command -v dpkg-source >/dev/null; then
+	# A tiny kernel-shaped package: the orig tree, then a diff that changes a driver and adds debian/.
+	S=$T/srcpkg
+	mkdir -p "$S/linux-x-1.0/drivers"
+	printf 'VERSION = 7\n' >"$S/linux-x-1.0/Makefile"
+	printf 'one\ntwo\nthree\n' >"$S/linux-x-1.0/drivers/f.c"
+	tar -C "$S" -czf "$S/linux-x_1.0.orig.tar.gz" linux-x-1.0
+	mkdir -p "$S/linux-x-1.0/debian/source" "$S/linux-x-1.0/debian/scripts" "$S/linux-x-1.0/debian.x"
+	printf 'one\ntwo\nthree\nfour\n' >"$S/linux-x-1.0/drivers/f.c"
+	printf '1.0\n' >"$S/linux-x-1.0/debian/source/format"
+	# Canonical's reconstruct script, shaped like debian.nvidia-bos/reconstruct; the diff drops
+	# sign-module's mode and can't carry the symlink.
+	printf 'DEBIAN=debian.x\n' >"$S/linux-x-1.0/debian/debian.env"
+	printf '#!/bin/bash -eu\nexit 0\n' >"$S/linux-x-1.0/debian/scripts/sign-module"
+	chmod 755 "$S/linux-x-1.0/debian/scripts/sign-module"
+	printf '%s\n' '# Recreate any symlinks created since the orig.' \
+		"[ ! -L 'drivers/g.c' ] && ln -sf 'f.c' 'drivers/g.c'" '# Remove any files deleted from the orig.' \
+		"chmod +x 'debian/scripts/sign-module'" 'exit 0' >"$S/linux-x-1.0/debian.x/reconstruct"
+	printf 'Source: linux-x\nMaintainer: t <t@t>\n\nPackage: linux-x\nArchitecture: all\nDescription: t\n' >"$S/linux-x-1.0/debian/control"
+	printf 'linux-x (1.0-1) resolute; urgency=medium\n\n  * t\n\n -- t <t@t>  Thu, 17 Dec 2026 00:00:00 +0000\n' >"$S/linux-x-1.0/debian/changelog"
+	(cd "$S" && dpkg-source -b linux-x-1.0 >/dev/null 2>&1)
+	rm -rf "$S/linux-x-1.0"
+	eq "unpack: the fixture is a format 1.0 package" "linux-x_1.0-1.diff.gz linux-x_1.0-1.dsc linux-x_1.0.orig.tar.gz" \
+		"$(cd "$S" && printf '%s\n' * | paste -sd' ')"
+	eq "unpack: dpkg-source -x" ok "$(unpack_source "$S/linux-x_1.0-1.dsc" "$T/tree" 2>/dev/null && echo ok)"
+	eq "unpack: the diff is applied" "one two three four" "$(paste -sd' ' "$T/tree/drivers/f.c")"
+	eq "unpack: Canonical's debian/ comes with it" "1.0" "$(cat "$T/tree/debian/source/format")"
+	eq "unpack: the orig tarball is neither moved nor copied" "linux-x_1.0-1.diff.gz linux-x_1.0-1.dsc linux-x_1.0.orig.tar.gz|no" \
+		"$(cd "$S" && printf '%s\n' * | paste -sd' ')|$([[ -e linux-x_1.0.orig.tar.gz ]] && echo yes || echo no)"
+	fails "unpack: into a directory that exists" unpack_source "$S/linux-x_1.0-1.dsc" "$T/tree"
+	eq "unpack: says it exists" "$T/tree exists" "$(unpack_source "$S/linux-x_1.0-1.dsc" "$T/tree" 2>&1)"
+	# A diff that is not the one the .dsc lists: dpkg-source checks it too.
+	cp -R "$S" "$T/srcbad"
+	printf 'garbage' | gzip >"$T/srcbad/linux-x_1.0-1.diff.gz"
+	fails "unpack: a diff with another checksum than the .dsc's" unpack_source "$T/srcbad/linux-x_1.0-1.dsc" "$T/tree-bad"
+	eq "unpack: names the .dsc" 1 "$(unpack_source "$T/srcbad/linux-x_1.0-1.dsc" "$T/tree-bad2" 2>&1 | grep -c "^dpkg-source -x $T/srcbad/linux-x_1.0-1.dsc failed$")"
+	rm "$T/srcbad/linux-x_1.0.orig.tar.gz"
+	fails "unpack: without the orig tarball" unpack_source "$T/srcbad/linux-x_1.0-1.dsc" "$T/tree-bad3"
+	fails "unpack: a missing .dsc" unpack_source "$T/none.dsc" "$T/tree-bad4"
+	# The reconstruct script ran: the mode and the symlink a format 1.0 diff loses are back.
+	eq "unpack: dpkg-source alone loses sign-module's mode" no \
+		"$(dpkg-source --no-copy -x "$S/linux-x_1.0-1.dsc" "$T/tree-raw" >/dev/null 2>&1; [[ -x $T/tree-raw/debian/scripts/sign-module ]] && echo yes || echo no)"
+	eq "unpack: reconstruct makes sign-module executable" yes "$([[ -x $T/tree/debian/scripts/sign-module ]] && echo yes || echo no)"
+	eq "unpack: reconstruct recreates the symlink" f.c "$(readlink "$T/tree/drivers/g.c")"
+	eq "reconstruct: a second run changes nothing" "ok|f.c" "$(reconstruct "$T/tree" && echo ok)|$(readlink "$T/tree/drivers/g.c")"
+	rm "$T/tree-raw/debian.x/reconstruct"
+	fails "reconstruct: no script" reconstruct "$T/tree-raw"
+	eq "reconstruct: says which" "$T/tree-raw/debian/debian.env names no reconstruct script (debian.x)" "$(reconstruct "$T/tree-raw" 2>&1)"
+	rm "$T/tree-raw/debian/debian.env"
+	eq "reconstruct: no debian.env" "$T/tree-raw/debian/debian.env names no reconstruct script (no DEBIAN=)" "$(reconstruct "$T/tree-raw" 2>&1)"
+	printf 'DEBIAN=debian.x\n' >"$T/tree-raw/debian/debian.env"
+	printf 'exit 3\n' >"$T/tree-raw/debian.x/reconstruct"
+	eq "reconstruct: a failing script fails, named" "$T/tree-raw/debian.x/reconstruct failed|1" \
+		"$(reconstruct "$T/tree-raw" 2>&1)|$(reconstruct "$T/tree-raw" >/dev/null 2>&1; echo $?)"
+	rm -rf "$T/tree-raw"
+	# unpack_source stops when the source package has no reconstruct script.
+	mkdir -p "$T/norecon" && tar -C "$T/norecon" -xzf "$S/linux-x_1.0.orig.tar.gz"
+	cp -R "$T/tree/debian" "$T/norecon/linux-x-1.0/" && cp "$S/linux-x_1.0.orig.tar.gz" "$T/norecon/"
+	(cd "$T/norecon" && dpkg-source -b linux-x-1.0 >/dev/null 2>&1)
+	fails "unpack: a source package without a reconstruct script" unpack_source "$T/norecon/linux-x_1.0-1.dsc" "$T/norecon/tree"
+	rm -rf "$T/norecon"
+
+	# patches/ubuntu goes on that tree in name order, as build.sh applies it.
+	mkdir -p "$T/series"
+	printf -- '--- a/drivers/f.c\n+++ b/drivers/f.c\n@@ -1,4 +1,4 @@\n one\n-two\n+TWO\n three\n four\n' >"$T/series/0010-first.patch"
+	printf -- '--- a/drivers/f.c\n+++ b/drivers/f.c\n@@ -1,4 +1,4 @@\n one\n-TWO\n+2\n three\n four\n' >"$T/series/0002-needs-0010.patch.off"
+	mv "$T/series/0002-needs-0010.patch.off" "$T/series/0011-needs-0010.patch"
+	eq "series: applied in name order on the unpacked tree" "applied 0010-first.patch|applied 0011-needs-0010.patch|one 2 three four" \
+		"$(apply_patch_dir "$T/tree" "$T/series" | paste -sd'|')|$(paste -sd' ' "$T/tree/drivers/f.c")"
+	rm -rf "$T/tree" && unpack_source "$S/linux-x_1.0-1.dsc" "$T/tree" 2>/dev/null
+	mv "$T/series/0011-needs-0010.patch" "$T/series/0009-needs-0010.patch"
+	eq "series: a patch that needs a later one fails, named, after nothing was applied" \
+		"0009-needs-0010.patch does not apply (already applied upstream, or no longer fits)|one two three four" \
+		"$(apply_patch_dir "$T/tree" "$T/series" 2>&1 >/dev/null)|$(paste -sd' ' "$T/tree/drivers/f.c")"
+	rm -rf "$T/tree" && unpack_source "$S/linux-x_1.0-1.dsc" "$T/tree" 2>/dev/null
+	printf -- '--- a/drivers/f.c\n+++ b/drivers/f.c\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n' >"$T/series/0009-needs-0010.patch"
+	printf -- '--- a/drivers/f.c\n+++ b/drivers/f.c\n@@ -2,3 +2,3 @@\n two\n-three\n+3\n four\n' >"$T/series/0012-after.patch"
+	eq "series: stops at the first failure (0010 no longer fits after 0009), the later ones untried" \
+		"applied 0009-needs-0010.patch|0010-first.patch does not apply (already applied upstream, or no longer fits)" \
+		"$(apply_patch_dir "$T/tree" "$T/series" 2>&1 | grep -e '^applied ' -e ' does not apply ' | paste -sd'|')"
+	unset S
+else
+	skip "unpack_source and patches on it" "no dpkg-source"
+fi
+
+# --- the base config, from the headers package -------------------------------------------------
+if command -v dpkg-deb >/dev/null; then
+	mkdir -p "$T/hdr/DEBIAN" "$T/hdr/usr/src/linux-headers-7.0.0-2027-nvidia-bos"
+	printf 'Package: linux-headers-x\nVersion: 1\nArchitecture: all\nMaintainer: t <t@t>\nDescription: t\n' >"$T/hdr/DEBIAN/control"
+	printf 'CONFIG_A=y\n' >"$T/hdr/usr/src/linux-headers-7.0.0-2027-nvidia-bos/.config"
+	dpkg-deb --root-owner-group --build "$T/hdr" "$T/hdr.deb" >/dev/null
+	CP=usr/src/linux-headers-7.0.0-2027-nvidia-bos/.config
+	CS=$(printf 'CONFIG_A=y\n' | sha256_of -)
+	eq "base config: copied out and verified" "ok|CONFIG_A=y" "$(base_config "$T/hdr.deb" "$CP" "$CS" "$T/base.config" && echo ok)|$(cat "$T/base.config")"
+	fails "base config: another sum" base_config "$T/hdr.deb" "$CP" 0000 "$T/base2.config"
+	eq "base config: says which file and both sums" 1 \
+		"$(base_config "$T/hdr.deb" "$CP" 0000 "$T/base2.config" 2>&1 | grep -c "^checksum mismatch for $CP in $T/hdr.deb: expected 0000, got $CS$")"
+	fails "base config: not in the package" base_config "$T/hdr.deb" usr/src/other/.config "$CS" "$T/base3.config"
+	eq "base config: says it is not there" "$T/hdr.deb has no usr/src/other/.config" \
+		"$(base_config "$T/hdr.deb" usr/src/other/.config "$CS" "$T/base3.config" 2>&1)"
+	fails "base config: no package" base_config "$T/none.deb" "$CP" "$CS" "$T/base4.config"
+	unset CP CS
+else
+	skip "base_config" "no dpkg-deb"
+fi
+
+# --- build.sh's checks of the image package ------------------------------------------------------
+if command -v dpkg-deb >/dev/null; then
+	# vmlinuz first, then enough files that a reader which stops early breaks dpkg-deb's pipe.
+	mkdir -p "$T/img/DEBIAN" "$T/img/boot" "$T/img/z"
+	printf 'Package: linux-image-x\nVersion: 1\nArchitecture: all\nMaintainer: t <t@t>\nDescription: t\n' >"$T/img/DEBIAN/control"
+	printf 'k' >"$T/img/boot/vmlinuz-7.0.0-2027.28-n1x1"
+	(cd "$T/img/z" && seq -f 'file-with-a-long-name-to-fill-the-pipe-%05g' 1 6000 | xargs touch)
+	dpkg-deb --root-owner-group -Znone --build "$T/img" "$T/img.deb" >/dev/null
+	eq "deb_has: the file, early in a long listing" ok "$(deb_has "$T/img.deb" /boot/vmlinuz-7.0.0-2027.28-n1x1 && echo ok)"
+	eq "deb_has: grep -q in its place dies of SIGPIPE under pipefail" 1 \
+		"$(set -o pipefail; dpkg-deb -c "$T/img.deb" 2>/dev/null | grep -q ' ./boot/vmlinuz-7.0.0-2027.28-n1x1$' && echo 0 || echo 1)"
+	fails "deb_has: another release" deb_has "$T/img.deb" /boot/vmlinuz-7.0.0-2027.28-n1x2
+	fails "deb_has: a prefix of the name" deb_has "$T/img.deb" /boot/vmlinuz-7.0.0-2027.28-n1x
+	fails "deb_has: a directory's name without ./" deb_has "$T/img.deb" boot/vmlinuz-7.0.0-2027.28-n1x1
+	fails "deb_has: no package" deb_has "$T/none.deb" /boot/vmlinuz-7.0.0-2027.28-n1x1
+	rm -rf "$T/img" "$T/img.deb"
+else
+	skip "deb_has" "no dpkg-deb"
+fi
+# --- build.sh's own config line ------------------------------------------------------------------
+eq "release config" 'CONFIG_VERSION_SIGNATURE="n1x-kernel-ubuntu 7.0.0-2027.28-n1x1"' "$(release_config 7.0.0-2027.28-n1x1)"
+printf 'CONFIG_VERSION_SIGNATURE="n1x-kernel-ubuntu 7.0.0-2027.28-n1x1"\n' >"$T/.config-sig"
+release_config 7.0.0-2027.28-n1x1 >"$T/release.config"
+eq "release config: config-check takes it" 0 "$(bash scripts/config-check.sh "$T/release.config" "$T/.config-sig" >/dev/null 2>&1; echo $?)"
+printf 'CONFIG_VERSION_SIGNATURE="Ubuntu 7.0.0-2027.28-nvidia-bos 7.0.14"\n' >"$T/.config-sig"
+eq "release config: config-check catches Canonical's left in place" 1 \
+	"$(bash scripts/config-check.sh "$T/release.config" "$T/.config-sig" >/dev/null 2>&1; echo $?)"
+# build.sh's merge, config checks, output and downloads: tests/t-build-flow.sh.
 
 # --- the checkout's commit ----------------------------------------------------------------------
 if command -v git >/dev/null; then

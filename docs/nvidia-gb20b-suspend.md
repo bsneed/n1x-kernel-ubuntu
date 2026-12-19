@@ -1,5 +1,11 @@
 # NVIDIA 620: system suspend refused on the N1x GPU (GB20B)
 
+> **Note:** this describes NVIDIA 620.73.04 on the 7.3 kernels (up to 7.3.6-n1x10) and the
+> patched DKMS package they used, `nvidia-n1x-dkms-620-open`, which is now parked: kept, not
+> built or installed. The current kernel, on Canonical's `linux-nvidia-bos`, uses Ubuntu's stock
+> `nvidia-dkms-620-open` (620.85.02 on the P16), and whether 620.85.02 still refuses suspend on
+> the N1x has not been checked ([README](../README.md#nvidia), [TODO.md](../TODO.md)).
+
 This file explains `patches/nvidia/0010-let-the-n1x-gpu-go-through-system-suspend-again.patch`
 and holds a draft bug report for
 [NVIDIA/open-gpu-kernel-modules](https://github.com/NVIDIA/open-gpu-kernel-modules/issues).

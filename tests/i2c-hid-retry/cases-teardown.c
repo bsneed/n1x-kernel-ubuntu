@@ -64,7 +64,12 @@ static void shutdowns(void)
 	}
 }
 
-/* A panel follower on the P16 gets no retry: remove and shutdown unfollow the panel, as 7.3.6 does */
+/*
+ * A panel follower on the P16 gets no retry: remove unfollows the panel and shutdown sends
+ * SET_POWER SLEEP, as 7.0 does (its shutdown has no follower branch; later kernels unfollow there
+ * too). The fake counts that SET_POWER to a device whose hid isn't added as bad: here it is
+ * stock's, sent before the panel ever powered the device.
+ */
 static void followers(void)
 {
 	begin("remove of a panel follower");
@@ -80,10 +85,11 @@ static void followers(void)
 	W.follower = true;
 	checki("probe works", 0, probe());
 	do_shutdown();
-	check("the IRQ freed, never powered",
-	      "state=NONE irq=free req=1 free=1 add=0 destroy=0 up=0 down=0 wake=on work=idle bufs=1/0 bad=", snap());
-	checki("unfollowed once", 1, W.follower_removes);
-	check("no SET_POWER, shutdown_tail as stock", "suspend=0/0 resume=0 set_power=0 tail=1 restore=0", calls());
+	check("the IRQ freed, never powered, SET_POWER sent anyway as 7.0 does",
+	      "state=NONE irq=free req=1 free=1 add=0 destroy=0 up=0 down=0 wake=on work=idle bufs=1/0 "
+	      "bad=set-power-of-down-device,", snap());
+	checki("not unfollowed, as 7.0 does", 0, W.follower_removes);
+	check("SET_POWER and shutdown_tail as stock", "suspend=0/0 resume=0 set_power=1 tail=1 restore=0", calls());
 	checki("no retry runs after it", 0, run_all());
 }
 

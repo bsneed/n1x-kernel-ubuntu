@@ -8,6 +8,8 @@ clean. It was the P16's daily kernel as 7.3.0-n1x7 from 2026-11-23 to 2026-12-02
 7.3.6-n1x9 since, keyboard and touchpad working. The error paths 7.3.6-n1x10 changes (timeouts,
 a short FIFO read, stopping the DMA channel) have never run on hardware; they are tested in
 user space against a fake controller (`tests/t-i2c-mt65xx.sh`). 7.3.6-n1x10 is not booted yet.
+Since the move to Canonical's linux-nvidia-bos 7.0.0-2027.28 kernel, 0003 goes on that tree,
+unchanged ([On Canonical's kernel](#on-canonicals-kernel)); no boot of it has been seen yet.
 
 ## What goes wrong
 
@@ -98,6 +100,27 @@ An arbitration loss is not reported, by stock or by 0003.
 
 0002 stays: a transfer can still fail, and its probe retry is what picks that up.
 
+## On Canonical's kernel
+
+The packaging moved from kernel.org 7.3.6 with Omarchy's patches (1000 adds `mt8901_compat` and
+its ACPI match, 1095 suspend and resume) to Canonical's linux-nvidia-bos 7.0.0-2027.28
+(upstream 7.0.14). Canonical's `i2c-mt65xx.c` carries the same MT8901 support, word for word:
+`mt8901_compat` (with its fixed 124.8 MHz parent clock), the `NVDA0200` ACPI match, and power
+through NVIDIA's power-wrap (pwrap) driver. 0003 applies to it unchanged but for line offsets.
+The one difference from the 7.3.6 file is that 7.0's `mtk_i2c_transfer()` enables no bus
+regulator before its clocks; 0003's reset per transfer still comes with the clocks on, before
+the first message. `tests/t-patch.sh` and `tests/t-i2c-mt65xx.sh` run against an unmodified copy
+of Canonical's file (`tests/fixtures/linux-nvidia-bos-7.0.0-2027.28`), with all of their checks
+as before; the fake drops its regulator stubs, which nothing calls now.
+
+Canonical's suspend and resume, which 0003 leaves alone: `suspend_noirq` marks the adapter
+suspended (from then on the I2C core fails a transfer with `-ESHUTDOWN` before the driver sees
+it), asks pwrap to power the controller down and unprepares its clocks. `resume_noirq` asks
+pwrap to power it up, enables the clocks, runs `mtk_i2c_init_hw()` and marks the adapter
+resumed; `resume` runs that again if the noirq resume didn't happen or failed. So the first
+transfer after a resume starts from a reset controller, and on the MT8901 0003 resets it once
+more, as before every transfer.
+
 ## Evidence
 
 7.3.0-n1x6 had 0003 with only transfers of up to 16 bytes in each direction off DMA. Its
@@ -126,6 +149,7 @@ and `RX_LEN` as the "done" test (it reads 0 either way).
 - i2c-hid doesn't reset a device after a failed read, so a device that a cut-off read confused
   (the keyboard, above) stays dead until it is rebound.
 - Windows' PEP writes a `SuspendMode` flag to firmware that Linux's port doesn't. Untested.
+  Canonical's pwrap suspend and resume (above) is the same code Omarchy's 1095 had.
 - How the error paths behave on the real controller: a timeout, a short FIFO read, and whether
   the warm reset stops a channel that is stuck (the fake one in the test does what the stock
   driver's multi-message path assumes). None has been seen on hardware.

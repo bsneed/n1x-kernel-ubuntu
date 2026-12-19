@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Tests of patches/ubuntu/0003's i2c-mt65xx changes by running them: tests/i2c-mt65xx/harness.c,
 # built with the host's C compiler against the transfer code of i2c-mt65xx.c with 0003 applied
-# (the fixture: 7.3.6 with Omarchy's patches), so it tests whatever the patch says now. A second
-# build against the fixture without 0003 checks that every compatible but the MT8901's still
-# does exactly what stock does. Skipped only when there is no C compiler.
+# (the fixture: Canonical's linux-nvidia-bos 7.0.0-2027.28), so it tests whatever the patch says
+# now. A second build against the fixture without 0003 checks that every compatible but the
+# MT8901's still does exactly what stock does. Skipped only when there is no C compiler.
 # Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 
 IMT=$T/i2c-mt65xx
 mkdir -p "$IMT/patched/drivers/i2c/busses" "$IMT/stock"
-cp tests/fixtures/linux-7.3.6/drivers/i2c/busses/i2c-mt65xx.c "$IMT/patched/drivers/i2c/busses/"
-cp tests/fixtures/linux-7.3.6/drivers/i2c/busses/i2c-mt65xx.c "$IMT/stock/i2c-mt65xx.c"
+cp tests/fixtures/linux-nvidia-bos-7.0.0-2027.28/drivers/i2c/busses/i2c-mt65xx.c "$IMT/patched/drivers/i2c/busses/"
+cp tests/fixtures/linux-nvidia-bos-7.0.0-2027.28/drivers/i2c/busses/i2c-mt65xx.c "$IMT/stock/i2c-mt65xx.c"
 eq "mt65xx harness: 0003 applies to the fixture" 0 \
 	"$(apply_patch "$IMT/patched" patches/ubuntu/0003-i2c-mt65xx-drive-the-mt8901-like-the-windows-driver.patch >/dev/null 2>&1; echo $?)"
 

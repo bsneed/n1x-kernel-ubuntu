@@ -7,6 +7,8 @@ takes DMA out of the reads ([i2c-mt65xx-windows-parity.md](i2c-mt65xx-windows-pa
 Where this document says the devices are "slow" or "answer late", read "the controller's DMA
 hung or cut the transfer short"; 0002's header and comments say so since 7.3.6-n1x10. 0002 stays for the
 transfers that can still fail, and on n1x6 it did bring back a touchpad whose probe timed out.
+Since the move to Canonical's linux-nvidia-bos 7.0.0-2027.28 kernel it is ported onto that
+tree's `i2c-hid-core.c` ([On Canonical's kernel](#on-canonicals-kernel)).
 
 **Status of 0002 itself:** built and tested off the hardware (it compiles with
 `W=1` without warnings, and `tests/t-i2c-hid-retry.sh` runs the patched code against a fake
@@ -88,18 +90,19 @@ on the P16 is exactly `ASUS`, and `product_name` containing `H7607BA`), a probe 
   `hid_add_device()`. So the probe counts as a success and the device stays dead. On the P16,
   0002 therefore checks the descriptor in `i2c_hid_parse()`, right after reading it and before
   `hid_add_device()` keeps it: every item must fit and be a short item, and the collections
-  must open and close in balance, with at least one. These are the structural checks of 7.3's
-  `hid_parse_collections()`; "at least one collection" is stricter than it (an all-zero
-  descriptor parses, but nothing can use it). If the check fails, the HID device is not added,
+  must open and close in balance, with at least one. These are the structural checks of the
+  item loop of 7.0's `hid_open_report()` (in 7.3, of `hid_parse_collections()`); "at least
+  one collection" is stricter than it (an all-zero descriptor parses, but nothing can use it).
+  If the check fails, the HID device is not added,
   the error is -EBADMSG (-74), which nothing else on that path returns, and it is retried like a
   timeout, within the same 300 s. A descriptor that passes is kept exactly as stock keeps it.
   Not checked: what `hid_open_report()` rejects in a well-formed descriptor (a report size over
   256 bits, an invalid report ID, a global stack under- or overflow, nested delimiters); such
   a device is added as before, and its driver's probe fails as before. The check runs on the
-  descriptor as read, before any driver's `report_fixup()`. Of the fixups in 7.3, the only one
-  for these four devices is hid-asus's `QUIRK_FIX_NOTEBOOK_REPORT` (keyboard and ASUS device),
-  which changes one Logical Maximum in place, so no fixup could have made a rejected
-  descriptor valid.
+  descriptor as read, before any driver's `report_fixup()`. Of the fixups in 7.0, the only one
+  for these four devices is hid-asus's `QUIRK_FIX_NOTEBOOK_REPORT` (the keyboard; 7.0's
+  hid-asus doesn't match the ASUS device, 0B05:4543), which changes one Logical Maximum in
+  place, so no fixup could have made a rejected descriptor valid.
 - Nothing else in registering the HID device is retried: `hid_add_device()`'s `-ENODEV` (the
   HID core ignores the device), and a failure of `device_add()`, fail the probe as before, and
   an error after the HID device was added (the QTEC re-power-on) is stock's.
@@ -108,9 +111,28 @@ on the P16 is exactly `ASUS`, and `product_name` containing `H7607BA`), a probe 
   also `shutdown_tail` (i2c-hid-acpi's D3cold), as stock never calls shutdown on a device whose
   probe failed. System suspend and hibernation stop the work the same way and start it again
   on resume, on the same schedule (the time asleep doesn't count).
-- Panel followers get no retry, so remove and shutdown handle them as stock. Since 7.3.6
-  (n1x9) stock's shutdown unfollows the panel, as remove does, instead of sending the sleep
-  command; 0002 was rebased onto that unchanged, and the retry harness checks both.
+- Panel followers get no retry, so remove and shutdown handle them as stock. Remove unfollows
+  the panel. Shutdown is 7.0's: it sends the sleep command to every device, followers too
+  (7.3.6's unfollows the panel there instead, as remove does). The retry harness checks both.
+
+## On Canonical's kernel
+
+The packaging moved from kernel.org 7.3.6 with Omarchy's patches to Canonical's linux-nvidia-bos
+7.0.0-2027.28 (upstream 7.0.14). 0002's code is the same on it. Canonical's `i2c-hid-core.c`
+differs from 7.3.6's where it matters to 0002 only in `i2c_hid_core_shutdown()`: 7.0's has no
+panel-follower branch, so the hunk that puts the retry's stop at its top was redone by hand,
+before 7.0's `SET_POWER` sleep command. The only other difference is the quirk table: 7.0 lacks
+three entries and one flag that 7.3.6 has, none for the P16's devices. `tests/t-patch.sh` and
+`tests/t-i2c-hid-retry.sh` run against an unmodified copy of Canonical's file
+(`tests/fixtures/linux-nvidia-bos-7.0.0-2027.28`); the one expectation that changed is a panel
+follower's shutdown, which is 7.0's stock behaviour (sleep command, no unfollow).
+
+The I2C controllers under these devices are suspended and resumed in the noirq phase, through
+NVIDIA's power-wrap (pwrap) driver ([i2c-mt65xx-windows-parity.md](i2c-mt65xx-windows-parity.md#on-canonicals-kernel)).
+A transfer on a suspended controller fails in the I2C core with `-ESHUTDOWN` and a warning.
+0002's retry never makes one: i2c-hid's `suspend` callback, which runs before any noirq one,
+stops the retry work (and the work queue is freezable), and its `resume` callback, which runs
+after the controllers' noirq resume, starts it again.
 
 ## Its log lines
 
@@ -193,8 +215,9 @@ brought it up cleanly 5.4 s after that. Hence the report descriptor check above.
 ## Still to do
 
 - Watch boots of 7.3.0-n1x7 and later (7.3.6-n1x9 carries 0002 rebased and 0003 unchanged;
-  7.3.6-n1x10 changes only their error paths and the wakeup above)
-  on the P16 for the log lines above. With 0003 a retry should be rare; each one is a transfer
+  7.3.6-n1x10 changes only their error paths and the wakeup above; the move to Canonical's
+  7.0.0-2027.28 changes neither) on the P16 for the log lines above. No boot of the Canonical
+  base has been seen yet. With 0003 a retry should be rare; each one is a transfer
   that still failed and is worth a look.
 - After a failed read, reset the device. On n1x6 a keyboard whose read was cut off stayed dead,
   bound and with its hid, until it was unbound and bound; no probe failed, so nothing retried.

@@ -89,16 +89,9 @@ eq "the default path is dracut's" /etc/dracut.conf.d/50-i2c-hid-early.conf \
 eq "the default DMI file" /sys/class/dmi/id/product_name \
 	"$(env -u DMI_PRODUCT bash -c '. scripts/lib-i2c-hid.sh; echo "$DMI_PRODUCT"')"
 
-# install.sh deletes it before every initramfs refresh, in an install and in --remove.
-steps_of() { # steps_of MODE: do_MODE's early_load_drop and update-initramfs calls, in order
-	sed -n "/^do_$1() {/,/^}/p" scripts/install.sh |
-		sed -n -e 's/^\t\(early_load_drop\)$/\1/p' -e 's/^\t\(update-initramfs\) -u -k all ||$/\1/p' | paste -sd' ' -
-}
-eq "install: drops it before the initramfs refresh" "early_load_drop update-initramfs" "$(steps_of install)"
-eq "--remove: drops it before the initramfs refresh" "early_load_drop update-initramfs" "$(steps_of remove)"
-# shellcheck disable=SC2016 # a literal $(...) in the file
-eq "install.sh sources lib-i2c-hid.sh" 1 "$(grep -c '^\. "$(dirname "$0")/lib-i2c-hid\.sh"$' scripts/install.sh)"
-unset -f ours hand drop steps_of
+# install.sh deletes it before every initramfs refresh: tests/t-install-flow.sh and
+# t-remove-flow.sh.
+unset -f ours hand drop
 
 # --- check.sh: is patches/ubuntu/0002 in i2c-hid.ko? -------------------------------------------
 Q=patches/ubuntu/0002-hid-i2c-hid-retry-a-failed-probe-on-the-asus-proart-p16.patch
@@ -174,6 +167,5 @@ if command -v zstd >/dev/null; then
 	eq "status: OK for .ko.zst (Ubuntu's)" "OK i2c_hid retries a failed probe (patches/ubuntu/0002, $M/i2c-hid.ko.zst)" \
 		"$(i2c_hid_retry_status "$M/i2c-hid.ko.zst" ABC123 ABC123 "$K")"
 fi
-eq "check.sh: only on the P16" 1 "$(grep -c '^if is_proart_p16; then$' scripts/check.sh)"
 unset -f cut_half cut_check
 unset Q M K P16

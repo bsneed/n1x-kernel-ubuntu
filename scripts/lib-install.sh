@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Helpers for scripts/install.sh that read the system through dpkg, apt, dkms and mokutil.
+# Helpers for scripts/install.sh that read the system through dpkg, apt and mokutil.
 # Sourced, not run. tests/run.sh covers them with stand-ins for those tools and fake roots.
 # shellcheck shell=bash
 
 DPKG_INFO=${DPKG_INFO:-/var/lib/dpkg/info}
-MODULES_ROOT=${MODULES_ROOT:-/lib/modules}
 BOOT_ROOT=${BOOT_ROOT:-/boot}
 PCI_ROOT=${PCI_ROOT:-/sys/bus/pci/devices}
+# What install.sh of 7.3.6-n1x10 and before left on a machine (kernel.org 7.3 with our patched
+# NVIDIA DKMS package and a pinned 620.73.04 user space).
+LEGACY_STATE=${LEGACY_STATE:-/var/lib/n1x-kernel-ubuntu}
+LEGACY_PIN=${LEGACY_PIN:-/etc/apt/preferences.d/n1x-kernel-ubuntu-nvidia}
 
 # dpkg_installed: the installed packages as "name=version" lines.
 dpkg_installed() {
@@ -14,26 +17,73 @@ dpkg_installed() {
 }
 
 # n1x_kernel_pkgs: reads "${db:Status-Abbrev}${Package}" lines (dpkg-query) and prints our
-# kernel packages that are installed or half-installed (linux-image/headers-X.Y.Z-n1xN).
+# kernel packages that are installed or half-installed: linux-image/headers-<release> for every
+# release is_n1x_release takes (7.0.0-2027.28-n1x1, and a 7.3.6-n1x10 left from before).
 n1x_kernel_pkgs() {
-	sed -n 's/^[ir][iHUFWt] *//p' | grep -E '^linux-(image|headers)-[0-9]+\.[0-9]+\.[0-9]+-n1x[0-9]+$' || true
+	sed -n 's/^[ir][iHUFWt] *//p' |
+		grep -E '^linux-(image|headers)-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?-n1x[1-9][0-9]*$' || true
 }
 
-# apt_sim_check ALLOWED [BRANCH VERSION]: reads `apt-get -s` output and prints a line for each
-# thing in it that the caller did not ask for: a package removed that is not in the file
-# ALLOWED (one name per line), or a package of driver BRANCH installed at another upstream
-# version than VERSION. Fails if it printed anything.
+# legacy_kernels: the releases of our kernel.org kernels (is_legacy_n1x_release, 7.3.6-n1x10 and
+# before) that still have a /boot/vmlinuz-<release>, one per line.
+legacy_kernels() {
+	local f k
+	for f in "$BOOT_ROOT"/vmlinuz-*; do
+		[[ -f $f ]] || continue
+		k=${f##*/vmlinuz-}
+		is_legacy_n1x_release "$k" && printf '%s\n' "$k"
+	done
+	return 0
+}
+
+# legacy_install: reads installed packages as "name=version" lines and prints what is left of an
+# install by install.sh of 7.3.6-n1x10 or before, one item per line: its state in LEGACY_STATE,
+# its NVIDIA DKMS package, its apt pin. Fails if there is none of it.
+legacy_install() {
+	local found=1 line
+	for line in previous-kernel nvidia-before; do
+		[[ ! -e $LEGACY_STATE/$line ]] || { echo "$LEGACY_STATE/$line"; found=0; }
+	done
+	while IFS= read -r line; do
+		[[ ${line%%=*} == nvidia-n1x-dkms-* ]] && { echo "${line%%=*} (installed)"; found=0; }
+	done
+	[[ ! -e $LEGACY_PIN ]] || { echo "$LEGACY_PIN"; found=0; }
+	return "$found"
+}
+
+# apt_sim_check MODE ALLOWED [BRANCH VERSION]: reads `apt-get -s` output and prints a line for
+# each thing in it that the transaction must not do. MODE install: nothing is removed; an
+# installed package changes version only if it is in the file ALLOWED (one name per line, our
+# packages); new packages (dependencies) are fine, but one of driver BRANCH only at exactly
+# VERSION. MODE remove: only the packages in ALLOWED are removed and nothing is installed.
+# So Canonical's packages (their kernels, prebuilt NVIDIA modules and metapackages) are never
+# removed or changed. Fails if it printed anything.
 apt_sim_check() {
-	local allowed=$1 branch=${2:-} version=${3:-} verb name rest v bad=0
+	local mode=$1 allowed=$2 branch=${3:-} version=${4:-} verb name rest v bad=0
 	while read -r verb name rest; do
 		name=${name%%:*}
 		case $verb in
 		Remv | Purg)
-			grep -qxF "$name" "$allowed" || { echo "apt would also remove $name"; bad=1; } ;;
+			[[ $mode == remove ]] && grep -qxF "$name" "$allowed" && continue
+			echo "apt would also remove $name"
+			bad=1
+			;;
 		Inst)
+			if [[ $mode == remove ]]; then
+				echo "apt would also install $name"
+				bad=1
+				continue
+			fi
+			if [[ $rest == \[* ]] && ! grep -qxF "$name" "$allowed"; then
+				v=${rest#\[} v=${v%%]*}
+				echo "apt would also change $name (installed: $v)"
+				bad=1
+				continue
+			fi
 			[[ -n $branch && $(nvidia_branch_of "$name") == "$branch" ]] || continue
 			v=${rest#*(} v=${v%% *}
-			[[ $v == "$version"-* ]] || { echo "apt would install $name $v, not $version"; bad=1; } ;;
+			[[ $v == "$version" ]] || { echo "apt would install $name $v, not $version"; bad=1; }
+			;;
 		esac
 	done
 	return "$bad"
@@ -60,7 +110,9 @@ deb_vs_installed() {
 	local pkg ver md5
 	pkg=$(dpkg-deb -f "$1" Package) && ver=$(dpkg-deb -f "$1" Version) || return 1
 	[[ $(dpkg-query -W -f '${db:Status-Abbrev}${Version}' "$pkg" 2>/dev/null) == "ii $ver" ]] || return 1
-	for md5 in "$DPKG_INFO/$pkg.md5sums" "$DPKG_INFO/$pkg:arm64.md5sums" ""; do [[ -f $md5 ]] && break; done
+	for md5 in "$DPKG_INFO/$pkg.md5sums" "$DPKG_INFO/$pkg:arm64.md5sums" "$DPKG_INFO/$pkg:all.md5sums" ""; do
+		[[ -f $md5 ]] && break
+	done
 	[[ -n $md5 ]] && cmp -s <(deb_md5sums "$1") <(sort "$md5") && return 0
 	return 2
 }
@@ -93,103 +145,4 @@ secure_boot_enabled() {
 		return
 	fi
 	[[ -r $var && $(od -An -tu1 -j4 -N1 "$var" | tr -d ' ') == 1 ]]
-}
-
-# ubuntu_nvidia_kernel RELEASE: true for Ubuntu's linux-nvidia kernels (7.0.0-1026-nvidia and
-# its -64k sibling), the Ubuntu kernels with the N1x platform drivers.
-ubuntu_nvidia_kernel() {
-	[[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-nvidia(-64k)?$ ]]
-}
-
-# kernel_installed RELEASE: true if RELEASE has a /boot/vmlinuz-<release> and modules.
-kernel_installed() { [[ -f $BOOT_ROOT/vmlinuz-$1 && -d $MODULES_ROOT/$1 ]]; }
-
-# kernels_bootable: every kernel release with a /boot/vmlinuz-<release> and modules.
-kernels_bootable() {
-	local d k
-	for d in "$MODULES_ROOT"/*/; do
-		k=${d%/} k=${k##*/}
-		[[ -f $BOOT_ROOT/vmlinuz-$k ]] && printf '%s\n' "$k"
-	done
-	return 0
-}
-
-# fallback_kernel PREV: the kernel GRUB falls back to and --remove goes back to. PREV (recorded at
-# the first install) while it is installed; once it is gone (apt autoremove keeps only the running
-# and the two newest kernels), the newest installed Ubuntu linux-nvidia kernel, of PREV's flavour
-# (-64k or not) if there is one. Fails if there is none.
-fallback_kernel() {
-	local prev=$1 k want64=no is64
-	local -a same=() other=()
-	if kernel_installed "$prev"; then
-		printf '%s\n' "$prev"
-		return 0
-	fi
-	[[ $prev == *-64k ]] && want64=yes
-	for k in $(kernels_bootable); do
-		ubuntu_nvidia_kernel "$k" || continue
-		is64=no
-		[[ $k == *-64k ]] && is64=yes
-		if [[ $is64 == "$want64" ]]; then same+=("$k"); else other+=("$k"); fi
-	done
-	if [[ ${#same[@]} -gt 0 ]]; then
-		printf '%s\n' "${same[@]}" | sort -V | tail -1
-	elif [[ ${#other[@]} -gt 0 ]]; then
-		printf '%s\n' "${other[@]}" | sort -V | tail -1
-	else
-		return 1
-	fi
-}
-
-# nvidia_restore_wants BEFORE PREV: the names in BEFORE ("name=version" lines, nvidia-before)
-# that --remove reinstalls, each once. The prebuilt modules of a kernel that is no longer
-# installed (linux-modules-nvidia-615-open-7.0.0-1026-nvidia once apt has removed 1026), which
-# apt could not install without that kernel, become the same package for PREV, the kernel
-# --remove goes back to (fallback_kernel). proart-p16-linux installs them by name and never the
-# metapackage (linux-modules-nvidia-615-open-nvidia), so nothing else would bring PREV's back.
-# If the archive has no such package for PREV, --remove's simulation stops before any change.
-nvidia_restore_wants() {
-	local prev=$2 name k
-	local -A seen=()
-	while IFS= read -r name; do
-		name=${name%%=*}
-		[[ -n $name ]] || continue
-		if k=$(nvidia_prebuilt_kernel "$name") && ! kernel_installed "$k"; then
-			warn "kernel $k is no longer installed: installing ${name%"$k"}$prev for $prev instead of $name"
-			name=${name%"$k"}$prev
-		fi
-		[[ -z ${seen[$name]:-} ]] || continue
-		seen[$name]=1
-		printf '%s\n' "$name"
-	done <"$1"
-}
-
-# dkms_all_kernels PREV: builds our NVIDIA modules (nvidia-n1x NVIDIA_VERSION) for every kernel that
-# has headers. 26.04's dkms (autoinstall_all_kernels=yes) builds for every kernel with headers
-# too, but this is the check that fails loudly and names the kernel. A failed build for a kernel
-# that boots is fatal: the N1x has no other display engine, so that kernel
-# (the fallback among them) would come up without a GPU driver. PREV, GRUB's default unless
-# RELEASE was made the default with --default, is named in that error.
-dkms_all_kernels() {
-	local d k
-	local -a failed=() nohdr=()
-	for k in $(kernels_bootable); do
-		[[ -d $MODULES_ROOT/$k/build ]] || nohdr+=("$k")
-	done
-	for d in "$MODULES_ROOT"/*/build; do
-		[[ -d $d ]] || continue
-		k=${d%/build} k=${k##*/}
-		dkms status -m nvidia-n1x -v "$NVIDIA_VERSION" -k "$k" 2>/dev/null | grep -q installed && continue
-		msg "Building NVIDIA $NVIDIA_VERSION for $k (DKMS, several minutes)"
-		dkms install -m nvidia-n1x -v "$NVIDIA_VERSION" -k "$k" && continue
-		if [[ -f $BOOT_ROOT/vmlinuz-$k ]]; then
-			failed+=("$k")
-		else
-			warn "NVIDIA modules failed to build for $k, which has headers but no kernel image"
-		fi
-	done
-	[[ ${#nohdr[@]} -eq 0 ]] ||
-		warn "no NVIDIA modules for ${nohdr[*]}: no headers (sudo apt install linux-headers-<release>)"
-	[[ ${#failed[@]} -eq 0 ]] ||
-		die "NVIDIA $NVIDIA_VERSION modules failed to build for ${failed[*]}, which would boot without a GPU driver. See /var/lib/dkms/nvidia-n1x/$NVIDIA_VERSION/build/make.log. GRUB's default is still $1 (or $RELEASE, if you chose it with --default); sudo bash scripts/install.sh --remove goes back."
 }

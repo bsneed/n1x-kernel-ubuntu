@@ -122,15 +122,12 @@ static inline unsigned long wait_for_completion_timeout(struct completion *c, un
 	return 0;
 }
 
-/* --- devices, clocks, regulators -------------------------------------------------------------- */
+/* --- devices, clocks (7.0's mtk_i2c_transfer() enables no bus regulator) -------------------- */
 struct device { int unused; };
-struct regulator;
 struct clk;
 struct clk_bulk_data { const char *id; struct clk *clk; };
 static inline int clk_bulk_enable(int n, struct clk_bulk_data *c) { (void)n; (void)c; return 0; }
 static inline void clk_bulk_disable(int n, struct clk_bulk_data *c) { (void)n; (void)c; }
-static inline int regulator_enable(struct regulator *r) { (void)r; return 0; }
-static inline int regulator_disable(struct regulator *r) { (void)r; return 0; }
 struct i2c_timings { u32 bus_freq_hz; };
 struct of_device_id { const char *compatible; const void *data; };
 struct acpi_device_id { const char *id; kernel_ulong_t driver_data; };
@@ -148,7 +145,6 @@ struct i2c_adapter_quirks {
 };
 struct i2c_adapter {
 	unsigned long timeout;
-	struct regulator *bus_regulator;
 	void *algo_data;
 };
 static inline void *i2c_get_adapdata(struct i2c_adapter *a) { return a->algo_data; }
@@ -157,7 +153,7 @@ static inline u8 i2c_8bit_addr_from_msg(const struct i2c_msg *msg)
 	return (msg->addr << 1) | (msg->flags & I2C_M_RD);
 }
 
-/* 7.3.6's i2c-core-base.c, as it is; the bounce buffer of a message that isn't DMA_SAFE */
+/* 7.0's i2c-core-base.c, as it is; the bounce buffer of a message that isn't DMA_SAFE */
 static int bounces_live;
 static u8 *i2c_get_dma_safe_msg_buf(struct i2c_msg *msg, unsigned int threshold)
 {

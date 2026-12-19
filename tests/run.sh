@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # n1x-kernel-ubuntu - tests of the helpers in scripts/ (tests/t-*.sh)
 #
-# Why: scripts/install.sh edits /etc/default/grub, picks GRUB entries and NVIDIA packages and
-# drives apt with these helpers, and scripts/build.sh reads Omarchy's recipe with them; a mistake
-# there leaves a laptop booting the wrong kernel, without a GPU driver or the USB4 parameters.
+# Why: scripts/install.sh picks the NVIDIA driver, keeps DKMS off Canonical's kernels and checks
+# every apt transaction with these helpers, and scripts/build.sh checks and unpacks Canonical's
+# source package with them; a mistake there leaves a laptop booting a kernel without a GPU
+# driver, or touches Canonical's kernel.
 # Remove: nothing to remove; it only uses a temporary directory.
 # Run with: bash tests/run.sh   (bash 4.4 or newer)
 set -euo pipefail
@@ -39,15 +40,29 @@ skip() { # skip NAME REASON: a test that cannot run here, counted and reported
 	printf 'SKIP %s: %s\n' "$1" "$2"
 }
 
-# shellcheck disable=SC2034 # used by tests/t-*.sh
-P=pci=hpbussize=0x80,hpmmiosize=32M,hpmmioprefsize=32G
-# shellcheck disable=SC2034
-OSI='acpi_osi=\"!Windows 2022\"'
+# The host tools that change the system. The flow tests (t-*-flow.sh) must never reach one of
+# these on the host. The scripts they test run on lib-flow.sh's closed flow_path, which has no
+# host directory; t-flow-path.sh's "the system's tools are stand-ins" checks that each of these
+# resolves there to a stand-in or to nothing, whatever the host has: that is the guard for the
+# scripts. This trap guards the test files' own code, outside flow_path: while they run, a
+# logging fake of each is first on PATH, before the host's, and any call to one fails the run.
+HOST_TRAP='apt apt-get dpkg dkms update-grub grub-mkconfig grub-set-default grub-reboot grub-install
+	update-initramfs dracut systemctl mokutil modprobe depmod insmod rmmod kmod reboot shutdown
+	poweroff efibootmgr sudo'
+mkdir "$T/trap"
+for c in $HOST_TRAP; do
+	printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$c" "$T/trap.log" >"$T/trap/$c"
+	chmod +x "$T/trap/$c"
+done
 
 for t in tests/t-*.sh; do
+	hostpath=$PATH
+	[[ $t != *-flow.sh ]] || PATH=$T/trap:$PATH
 	# shellcheck source=/dev/null
 	. "$t"
+	PATH=$hostpath
 done
+eq "no flow test ran a host tool that changes the system" "" "$(cat "$T/trap.log" 2>/dev/null)"
 
 echo "tests: $pass passed, $failed failed, $skipped skipped"
 [[ $failed -eq 0 ]]
