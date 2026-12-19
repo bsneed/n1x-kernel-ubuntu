@@ -112,6 +112,27 @@ eq "dkms foreign: nothing" "" "$(nvidia_dkms_foreign </dev/null)"
 # The real line DKMS 3.2.2 printed in the rehearsal (docs/rehearsal/2026-12-18-canonical-rc5.md).
 eq "dkms foreign: DKMS 3.2.2's line for Canonical's kernel" 7.0.0-2027-nvidia-bos \
 	"$(echo 'nvidia/620.85.02, 7.0.0-2027-nvidia-bos, arm64: installed (Differences between built and installed modules)' | nvidia_dkms_foreign)"
+# The version DKMS knows the module by.
+eq "dkms version: Ubuntu's package" 620.85.02 "$(nvidia_dkms_version 620.85.02-0ubuntu0.26.04.1)"
+eq "dkms version: with an epoch" 620.85.02 "$(nvidia_dkms_version 1:620.85.02-0ubuntu1)"
+eq "dkms version: no revision" 620.85.02 "$(nvidia_dkms_version 620.85.02)"
+eq "dkms version: a hyphen in the upstream part" 620.85.02-1 "$(nvidia_dkms_version 620.85.02-1-0ubuntu1)"
+# DKMS's builds of nvidia for one kernel.
+cat >"$T/dkms-builds" <<'ST'
+nvidia/620.85.02, 7.0.0-2027.28-n1x1, arm64: installed (Differences between built and installed modules)
+nvidia/620.85.02, 7.0.0-2027.28-n1x1, aarch64: built
+nvidia/620.73.04, 7.0.0-2027.28-n1x1, arm64: installed (original_module exists)
+nvidia/620.85.02, 7.0.0-2027.28-n1x10, arm64: installed
+nvidia/620.85.02, 7.0.0-2027-nvidia-bos, arm64: installed
+nvidia/620.85.02: added
+Warning: something, with, commas: here
+ST
+eq "dkms builds: version, arch and state, for that kernel only" \
+	"620.85.02 arm64 installed|620.85.02 aarch64 built|620.73.04 arm64 installed" \
+	"$(nvidia_dkms_builds 7.0.0-2027.28-n1x1 <"$T/dkms-builds" | paste -sd'|')"
+eq "dkms builds: Canonical's kernel" "620.85.02 arm64 installed" "$(nvidia_dkms_builds 7.0.0-2027-nvidia-bos <"$T/dkms-builds")"
+eq "dkms builds: none for that kernel" "|0" "$(nvidia_dkms_builds 7.0.0-2027.28-n1x2 <"$T/dkms-builds")|$(nvidia_dkms_builds 7.0.0-2027.28-n1x2 <"$T/dkms-builds" >/dev/null; echo $?)"
+eq "dkms builds: nothing" "" "$(nvidia_dkms_builds 7.0.0-2027.28-n1x1 </dev/null)"
 # nvidia_dkms_status: no dkms is not an error (rtx24 has none before install.sh installs it).
 mkdir -p "$T/nodkms" "$T/withdkms"
 eq "dkms status: no DKMS installed, nothing and no failure" "|0" \

@@ -88,9 +88,10 @@ do_install() {
 	deb_vs_installed "$img" && fresh=0
 
 	# NVIDIA: Ubuntu's DKMS package at the installed user space's version.
-	local installed nvver have
+	local installed nvver dkver have
 	installed=$(dpkg_installed)
 	nvver=$(nvidia_userspace_version "$BRANCH" <<<"$installed") || die "see above; nothing was changed"
+	dkver=$(nvidia_dkms_version "$nvver")
 	have=$(sed -n "s/^$NV_DKMS=//p" <<<"$installed")
 	local -a nvpkgs=()
 	[[ -n $have ]] || nvpkgs=("$NV_DKMS=$nvver")
@@ -98,7 +99,7 @@ do_install() {
 	foreign=$(nvidia_dkms_status | nvidia_dkms_foreign | sort -u | paste -sd' ') ||
 		die "dkms status -m nvidia failed (see above); nothing was changed"
 	[[ -z $foreign ]] ||
-		warn "DKMS already has the NVIDIA driver for $foreign (from before install.sh); install.sh leaves that alone. sudo dkms remove nvidia/$nvver -k <kernel> takes it off, so the kernel uses Canonical's prebuilt modules again"
+		warn "DKMS already has the NVIDIA driver for $foreign (from before install.sh); install.sh leaves that alone. sudo dkms unbuild nvidia/$dkver -k <kernel> -a arm64 takes it off, so the kernel uses Canonical's prebuilt modules again"
 	local k
 	for k in $(legacy_kernels); do
 		warn "$k, a 7.3 n1x kernel, is still installed. GRUB sorts it above every 7.0 kernel, so with GRUB_DEFAULT=0 it, not $RELEASE, boots by default, and it has no NVIDIA driver any more. Purge it: sudo apt purge linux-image-$k linux-headers-$k"
@@ -119,9 +120,9 @@ do_install() {
 		[[ $fresh -eq 0 ]] || install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"
 		die "the apt transaction failed (see above); fix that and run install.sh again"
 	fi
-	if ! nvidia_for_release "$nvver"; then
+	if ! nvidia_for_release "$dkver"; then
 		[[ $fresh -eq 0 ]] || install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"
-		die "the NVIDIA $nvver driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$nvver/build/make.log), and the N1x has no other display driver. Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
+		die "the NVIDIA $dkver driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$dkver/build/make.log), and the N1x has no other display driver. Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
 	fi
 	early_load_drop
 	# The kernel loads the NVIDIA modules from the initramfs (nvidia-kernel-common's hook).
@@ -151,6 +152,8 @@ do_remove() {
 		msg "Checking the apt transaction (apt-get -s)"
 		apt_simulate remove "$TMP/allowed" "" "" purge "${purge[@]}"
 		is_n1x_release "$(uname -r)" && warn "removing the running kernel $(uname -r): reboot afterwards"
+		# shellcheck disable=SC2046 # release names have no spaces
+		nvidia_dkms_unbuild $(printf '%s\n' "${kpkgs[@]}" | sed -n 's/^linux-image-//p')
 		msg "Purging ${purge[*]}"
 		"${APT[@]}" purge "${purge[@]}" || die "purging ${purge[*]} failed (see above); fix that and run --remove again"
 	fi

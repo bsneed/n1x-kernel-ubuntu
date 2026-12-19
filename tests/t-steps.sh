@@ -48,38 +48,73 @@ eq "dkms conf: --remove deletes ours" "0||no" "$(steps nvidia_dkms_conf_drop)|$(
 eq "dkms conf: --remove without one" "0|" "$(steps nvidia_dkms_conf_drop)"
 
 # --- the NVIDIA driver for our kernel (dkms, modinfo stand-ins) ---------------------------------
-# shellcheck disable=SC2317,SC2329 # called by nvidia_for_release
+# dkms keeps its builds in $T/steps-dkms, one `dkms status` line each, under dpkg's arch (arm64).
+# shellcheck disable=SC2317,SC2329 # called by nvidia_for_release and nvidia_dkms_unbuild
 dkms() {
 	echo "dkms $*" >>"$T/steps-log"
 	case $1 in
-	status) [[ ! -f $T/steps-dkms-installed ]] || echo "nvidia/$5, $7, aarch64: installed" ;;
-	install) [[ ! -f $T/steps-dkms-broken ]] || return 10; touch "$T/steps-dkms-installed" ;;
+	status) cat "$T/steps-dkms" ;;
+	install)
+		[[ ! -f $T/steps-dkms-broken ]] || return 10
+		echo "nvidia/$5, $7, $9: installed" >>"$T/steps-dkms"
+		;;
+	unbuild)
+		[[ ! -f $T/steps-dkms-broken ]] || return 10
+		grep -vxF "nvidia/$5, $7, $9: installed" "$T/steps-dkms" >"$T/steps-dkms.n"
+		mv "$T/steps-dkms.n" "$T/steps-dkms"
+		;;
 	esac
 }
 # shellcheck disable=SC2317,SC2329
-modinfo() { [[ -f $T/steps-dkms-installed ]] && echo "/lib/modules/$2/${MODPATH:-updates/dkms}/nvidia.ko.zst"; }
-V=620.85.02
-rm -f "$T/steps-dkms-installed"
-eq "nvidia: DKMS builds it when the hooks didn't" "0|dkms status -m nvidia -v $V -k $RELEASE|dkms install -m nvidia -v $V -k $RELEASE" \
+modinfo() { grep -q "^nvidia/[^,]*, $2, .*: installed" "$T/steps-dkms" && echo "/lib/modules/$2/${MODPATH:-updates/dkms}/nvidia.ko.zst"; }
+V=620.85.02 A=$(dpkg --print-architecture)
+CAN="nvidia/$V, 7.0.0-2027-nvidia-bos, arm64: built"
+printf '%s\n' "$CAN" >"$T/steps-dkms"
+eq "nvidia: DKMS builds it when the hooks didn't, for dpkg's arch" "0|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE -a $A" \
 	"$(steps nvidia_for_release "$V")"
-eq "nvidia: already there (the kernel's postinst hook built it)" "0|dkms status -m nvidia -v $V -k $RELEASE" "$(steps nvidia_for_release "$V")"
-rm -f "$T/steps-dkms-installed" && touch "$T/steps-dkms-broken"
-eq "nvidia: a failed build fails" "1|dkms status -m nvidia -v $V -k $RELEASE|dkms install -m nvidia -v $V -k $RELEASE" "$(steps nvidia_for_release "$V")"
-rm -f "$T/steps-dkms-broken" && touch "$T/steps-dkms-installed"
+eq "nvidia: already there (nvidia-dkms's postinst built it)" "0|dkms status -m nvidia" "$(steps nvidia_for_release "$V")"
+printf '%s\nnvidia/%s, %s, aarch64: installed (Differences between built and installed modules)\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
+eq "nvidia: already there under uname's arch (the kernel's hook built it)" "0|dkms status -m nvidia" "$(steps nvidia_for_release "$V")"
+printf '%s\nnvidia/620.73.04, %s, arm64: installed\nnvidia/%s, %s, arm64: built\n' "$CAN" "$RELEASE" "$V" "$RELEASE" >"$T/steps-dkms"
+touch "$T/steps-dkms-broken"
+eq "nvidia: another version installed, or this one only built, is not enough" "1|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE -a $A" \
+	"$(steps nvidia_for_release "$V")"
+printf '%s\n' "$CAN" >"$T/steps-dkms"
+eq "nvidia: a failed build fails" "1|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE -a $A" "$(steps nvidia_for_release "$V")"
+rm -f "$T/steps-dkms-broken"
+printf 'nvidia/%s, %s, arm64: installed\n' "$V" "$RELEASE" >"$T/steps-dkms"
 eq "nvidia: a module modprobe wouldn't take from DKMS fails" "1" "$(MODPATH=kernel/nvidia-620-open steps nvidia_for_release "$V" | cut -d'|' -f1)"
 eq "nvidia: ... and says which" "WARNING: modinfo -k $RELEASE nvidia finds /lib/modules/$RELEASE/kernel/nvidia-620-open/nvidia.ko.zst, not DKMS's module" "$(cat "$T/steps-err")"
-unset -f dkms modinfo
-unset V
+
+# --- DKMS's builds for our kernels, before they are purged --------------------------------------
+printf '%s\nnvidia/%s, %s, arm64: installed\nnvidia/%s, %s, aarch64: installed\nnvidia/%s, 7.0.0-2027.28-n1x2, arm64: installed\n' \
+	"$CAN" "$V" "$RELEASE" "$V" "$RELEASE" "$V" >"$T/steps-dkms"
+eq "unbuild: every build for the kernel, with its own arch" "0|dkms status -m nvidia|dkms unbuild -m nvidia -v $V -k $RELEASE -a arm64|dkms unbuild -m nvidia -v $V -k $RELEASE -a aarch64" \
+	"$(steps nvidia_dkms_unbuild "$RELEASE")"
+eq "unbuild: Canonical's kernel's and another n1x kernel's builds stay" "$CAN|nvidia/$V, 7.0.0-2027.28-n1x2, arm64: installed" "$(paste -sd'|' "$T/steps-dkms")"
+eq "unbuild: several kernels" "0|dkms status -m nvidia|dkms unbuild -m nvidia -v $V -k 7.0.0-2027.28-n1x2 -a arm64|dkms status -m nvidia" \
+	"$(steps nvidia_dkms_unbuild 7.0.0-2027.28-n1x2 "$RELEASE")"
+eq "unbuild: none, nothing to do" "0|dkms status -m nvidia" "$(steps nvidia_dkms_unbuild "$RELEASE")"
+eq "unbuild: no kernels, nothing to ask" "0|" "$(steps nvidia_dkms_unbuild)"
+printf 'nvidia/%s, %s, arm64: installed\n' "$V" "$RELEASE" >"$T/steps-dkms"
+touch "$T/steps-dkms-broken"
+eq "unbuild: a failure warns and goes on" "0|WARNING: dkms unbuild -m nvidia -v $V -k $RELEASE -a arm64 failed; /lib/modules/$RELEASE may stay behind" \
+	"$(steps nvidia_dkms_unbuild "$RELEASE" | cut -d'|' -f1)|$(cat "$T/steps-err")"
+rm -f "$T/steps-dkms-broken"
 
 # --- taking our kernel off again ----------------------------------------------------------------
-eq "rollback: purges what it is given" "0|apt-get -y purge linux-image-$RELEASE linux-headers-$RELEASE" \
+printf '%s\nnvidia/%s, %s, arm64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
+eq "rollback: unbuilds DKMS's nvidia for it, then purges what it is given" \
+	"0|dkms status -m nvidia|dkms unbuild -m nvidia -v $V -k $RELEASE -a arm64|apt-get -y purge linux-image-$RELEASE linux-headers-$RELEASE" \
 	"$(steps install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE")"
 eq "rollback: warns" "WARNING: taking linux-image-$RELEASE linux-headers-$RELEASE off again, so GRUB boots the kernel it booted before" "$(cat "$T/steps-err")"
+eq "rollback: Canonical's kernel's build stays" "$CAN" "$(cat "$T/steps-dkms")"
 touch "$T/steps-apt-fails"
 eq "rollback: a failed purge says what to do" "1|1" \
 	"$(steps install_rollback "linux-image-$RELEASE" | cut -d'|' -f1)|$(grep -c "^ERROR: purging linux-image-$RELEASE failed too (see above), so GRUB may boot $RELEASE without an NVIDIA driver; boot another kernel from GRUB's Advanced options and run sudo bash scripts/install.sh --remove" "$T/steps-err")"
 rm -f "$T/steps-apt-fails"
-unset -f apt-get
+unset -f apt-get dkms modinfo
+unset V A CAN
 
 # --- what GRUB boots, after update-grub ---------------------------------------------------------
 GRUB_FILE=$T/steps-grub GRUB_DROPINS=$T/steps-grub.d GRUB_CFG=$T/steps-grub.cfg
@@ -129,5 +164,9 @@ eq "install: names the machine from DMI_PRODUCT" "ok|ProArt P16 H7607BA|a machin
 eq "install: reads no DMI file itself" 0 "$(grep -c /sys/class/dmi scripts/install.sh)"
 eq "install: asks DKMS only through nvidia_dkms_status before it installs DKMS" "0 1" \
 	"$(body install | grep -cE '(^|[(|;&] *)dkms status') $(body install | grep -c 'foreign=$(nvidia_dkms_status | nvidia_dkms_foreign')"
+eq "install: DKMS gets the upstream version, not the package's" "1 1" \
+	"$(body install | grep -c '^dkver=$(nvidia_dkms_version "$nvver")$') $(body install | grep -c '^if ! nvidia_for_release "$dkver"; then$')"
+eq "remove: unbuilds DKMS's nvidia for our kernels before the purge" yes "$(before remove nvidia_dkms_unbuild '"${APT[@]}" purge')"
+eq "remove: ... after the simulation" yes "$(before remove 'apt_simulate remove' nvidia_dkms_unbuild)"
 unset -f body line_of before steps
 unset RELEASE TMP APT

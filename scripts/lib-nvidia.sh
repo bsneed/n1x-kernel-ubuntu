@@ -90,6 +90,27 @@ nvidia_dkms_status() {
 	dkms status -m nvidia "$@"
 }
 
+# nvidia_dkms_version DEBVER: the version DKMS knows Ubuntu's nvidia module by (its dkms.conf's
+# PACKAGE_VERSION): the upstream part of the package version, 620.85.02-0ubuntu0.26.04.1 ->
+# 620.85.02.
+nvidia_dkms_version() {
+	local v=${1#*:}
+	printf '%s\n' "${v%-*}"
+}
+
+# nvidia_dkms_builds KERNEL: reads `dkms status -m nvidia` lines and prints "VERSION ARCH STATE"
+# for each build for KERNEL ("nvidia/620.85.02, KERNEL, arm64: installed (...)" ->
+# "620.85.02 arm64 installed").
+nvidia_dkms_builds() {
+	local line v k a
+	while IFS= read -r line; do
+		[[ $line == nvidia/*,\ *,\ *:* ]] || continue
+		v=${line%%,*} k=${line#*, } a=${line#*, *, }
+		v=${v#nvidia/} k=${k%%,*}
+		if [[ $k == "$1" ]]; then printf '%s %s %s\n' "$v" "${a%%:*}" "$(awk '{ print $1 }' <<<"${a#*: }")"; fi
+	done
+}
+
 # nvidia_dkms_foreign: reads `dkms status -m nvidia` lines ("nvidia/620.85.02, <kernel>, aarch64:
 # built") and prints the kernels that are not ours (is_n1x_release) that DKMS has nvidia for.
 nvidia_dkms_foreign() {

@@ -40,24 +40,40 @@ nvidia_dkms_conf_drop() {
 	msg "Removed $NVIDIA_DKMS_CONF"
 }
 
-# nvidia_for_release VERSION: DKMS's nvidia VERSION built and installed for RELEASE (the kernel
-# postinst's DKMS hook or nvidia-dkms's postinst normally did that already), and modprobe would
-# load it from updates/dkms. Fails, with DKMS's output, if not.
+# nvidia_for_release VERSION: DKMS's nvidia VERSION (nvidia_dkms_version) built and installed
+# for RELEASE (nvidia-dkms's postinst or the kernel postinst's DKMS hook normally did that
+# already), and modprobe would load it from updates/dkms. Fails, with DKMS's output, if not.
+# It builds for dpkg's architecture name (arm64), as nvidia-dkms's postinst does, not uname's.
 nvidia_for_release() {
 	local path
-	if ! dkms status -m nvidia -v "$1" -k "$RELEASE" 2>/dev/null | grep -q ': installed'; then
+	if ! nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$RELEASE" | awk -v v="$1" '$1 == v && $3 == "installed" { f = 1 } END { exit !f }'; then
 		msg "Building NVIDIA $1 for $RELEASE (DKMS, several minutes)"
-		dkms install -m nvidia -v "$1" -k "$RELEASE" || return 1
+		dkms install -m nvidia -v "$1" -k "$RELEASE" -a "$(dpkg --print-architecture)" || return 1
 	fi
 	path=$(modinfo -k "$RELEASE" -n nvidia 2>/dev/null) || return 1
 	[[ $path == */updates/dkms/* ]] || { warn "modinfo -k $RELEASE nvidia finds $path, not DKMS's module"; return 1; }
 }
 
-# install_rollback PKG...: after a failed install, purges our kernel packages PKG again, so that
-# GRUB, whose default is the newest kernel, doesn't boot one without an NVIDIA driver. Prints
-# what to do if even that fails.
+# nvidia_dkms_unbuild KERNEL...: DKMS's nvidia builds for KERNEL (ours, about to be purged)
+# taken off. DKMS 3.2.2's kernel removal hook looks for them under uname's architecture
+# (aarch64), but they are under dpkg's (arm64), so it leaves them in /lib/modules/KERNEL and in
+# dkms status. The nvidia module stays added, for the other kernels.
+nvidia_dkms_unbuild() {
+	local k v a
+	for k; do
+		while read -r v a _; do
+			dkms unbuild -m nvidia -v "$v" -k "$k" -a "$a" >/dev/null ||
+				warn "dkms unbuild -m nvidia -v $v -k $k -a $a failed; /lib/modules/$k may stay behind"
+		done < <(nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$k")
+	done
+}
+
+# install_rollback PKG...: after a failed install, purges our kernel packages PKG (of RELEASE)
+# again, so that GRUB, whose default is the newest kernel, doesn't boot one without an NVIDIA
+# driver. Prints what to do if even that fails.
 install_rollback() {
 	warn "taking $* off again, so GRUB boots the kernel it booted before"
+	nvidia_dkms_unbuild "$RELEASE"
 	"${APT[@]}" purge "$@" ||
 		die "purging $* failed too (see above), so GRUB may boot $RELEASE without an NVIDIA driver; boot another kernel from GRUB's Advanced options and run sudo bash scripts/install.sh --remove"
 }

@@ -54,7 +54,7 @@ nvver=$(cat /sys/module/nvidia/version 2>/dev/null)
 if [[ -n $want && $nvver == "${want%%-*}" ]]; then OK "nvidia module $nvver loaded"
 else FAIL "nvidia module '${nvver:-not loaded}', want ${want%%-*}"; fi
 ko=$(modinfo -n nvidia 2>/dev/null)
-if [[ $ko == */updates/dkms/* ]] && nvidia_dkms_status -k "$k" 2>/dev/null | grep -q ': installed'; then
+if [[ $ko == */updates/dkms/* ]] && nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$k" | awk '$3 == "installed" { f = 1 } END { exit !f }'; then
 	OK "nvidia module from DKMS ($ko)"
 else
 	FAIL "nvidia module is not DKMS's for $k (${ko:-none}; sudo bash scripts/install.sh)"
@@ -79,7 +79,7 @@ else
 fi
 foreign=$(nvidia_dkms_status 2>/dev/null | nvidia_dkms_foreign | sort -u | paste -sd' ')
 if [[ -z $foreign ]]; then OK "Canonical's kernels keep their prebuilt NVIDIA modules (no DKMS build for them)"
-else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms remove nvidia/<version> -k <kernel>)"; fi
+else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms unbuild nvidia/<version> -k <kernel> -a arm64)"; fi
 
 if [[ -r $PERSISTENCED_UNIT ]]; then
 	s=$(persistenced_status "$PERSISTENCED_UNIT" "$PERSISTENCED_OVERRIDE")

@@ -42,9 +42,10 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
    that file, `install.sh` stops. If DKMS already has the NVIDIA driver for a Canonical kernel
    (from before), it says so and leaves it.
 3. Checks that DKMS built and installed the NVIDIA driver for our kernel (and builds it if the
-   package hooks didn't), as `modinfo` sees it, under `updates/dkms`. If the apt transaction
-   or that build fails, it purges the kernel packages it just installed, so GRUB doesn't boot a
-   kernel without a display driver, and stops.
+   package hooks didn't), as `modinfo` sees it, under `updates/dkms`. DKMS knows the module by
+   the upstream version (`nvidia/620.85.02`). If the apt transaction or that build fails, it
+   takes DKMS's build off and purges the kernel packages it just installed, so GRUB doesn't
+   boot a kernel without a display driver, and stops.
 4. On the ProArt P16, deletes `/etc/dracut.conf.d/50-i2c-hid-early.conf` if `install.sh` wrote
    it (the unreleased kernels 7.3.0-n1x3 and n1x4 loaded i2c-hid early from the initramfs); the
    probe retry in `patches/ubuntu/0002` replaces it
@@ -99,7 +100,8 @@ Canonical's kernel, its prebuilt NVIDIA modules (which also provide `nvidia-dkms
 `nvidia-driver-620-open`) and its metapackages stay. Then it deletes `/etc/dkms/nvidia.conf`
 and the nvidia-persistenced override if `install.sh` wrote them, refreshes every initramfs, runs
 `update-grub` (GRUB then boots Canonical's newest kernel) and deletes
-`/var/lib/n1x-kernel-ubuntu`. It warns if it removed the running kernel: reboot then. It also
+`/var/lib/n1x-kernel-ubuntu`. Before the purge it takes DKMS's NVIDIA builds for our kernels
+off (`dkms unbuild`), which the kernel's removal doesn't (see Updates). It warns if it removed the running kernel: reboot then. It also
 refuses a 7.3 install, as `install.sh` does.
 
 ## Updates
@@ -117,5 +119,8 @@ refuses a 7.3 install, as `install.sh` does.
   one and, sorting above it, becomes GRUB's default. Purge an old one by its release, image and
   headers in one command: `sudo apt purge linux-image-7.0.0-2027.28-n1x1
   linux-headers-7.0.0-2027.28-n1x1`. Never purge the running kernel (`uname -r`). The image's
-  removal runs DKMS's `kernel_prerm`, which deletes the NVIDIA modules built for it, and drops
-  its initramfs and GRUB entry.
+  removal drops its initramfs and GRUB entry, but not DKMS's NVIDIA build for it: DKMS 3.2.2's
+  `kernel_prerm` looks for it under `uname -m`'s architecture (`aarch64`), while
+  `nvidia-dkms`'s postinst built it under dpkg's (`arm64`), so it stays in `dkms status` and
+  `/lib/modules/<release>/updates/dkms`. Take it off first:
+  `sudo dkms unbuild nvidia/620.85.02 -k 7.0.0-2027.28-n1x1 -a arm64` (`--remove` does this).
