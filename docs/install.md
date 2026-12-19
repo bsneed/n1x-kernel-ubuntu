@@ -67,8 +67,9 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
    with a header saying so. Every run of `install.sh` writes it again from the installed unit
    (run it after an NVIDIA update), and deletes it once the packaged unit no longer has the
    line. An override you wrote yourself is left alone. After writing or deleting it, it runs
-   `systemctl daemon-reload`; if that fails (no systemd running, a chroot), it warns and goes
-   on, and systemd reads the change at the next boot. `--remove` does the same.
+   `systemctl daemon-reload`; if that fails (systemd not running as PID 1, as in a container, or
+   its bus unavailable), it warns and goes on, and systemd reads the change at the next boot.
+   `--remove` does the same.
 6. Runs `update-grub` and says which kernel GRUB boots by default.
 
 It records in `/var/lib/n1x-kernel-ubuntu/installed-by-install.sh` that it installed

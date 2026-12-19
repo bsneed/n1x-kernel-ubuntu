@@ -22,7 +22,8 @@
 #   fence          fence:yes or fence:no, whether $FLOW/dkms/nvidia.conf (NVIDIA_DKMS_CONF)
 #                  existed when apt-get last installed nvidia-dkms-*, whose postinst builds;
 #   fail-NAME      makes a call fail: fail-apt-install, fail-apt-purge, fail-sim,
-#                  fail-dkms-install, fail-update-initramfs, fail-update-grub.
+#                  fail-dkms-install, fail-update-initramfs, fail-update-grub,
+#                  fail-systemctl, fail-grub-set-default, fail-grub-reboot.
 # Sourced by the tests; flow_stubs writes the stand-ins.
 # shellcheck shell=bash
 

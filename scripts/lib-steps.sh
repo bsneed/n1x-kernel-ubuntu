@@ -126,8 +126,9 @@ grub_report() {
 
 # Writes (or refreshes) the nvidia-persistenced override when the packaged unit has the
 # ordering cycle, and drops ours when it no longer does. An override someone else wrote stays.
-# A failed daemon-reload (no systemd bus, a chroot) only warns: systemd reads the unit files
-# again at the next boot, and install.sh and --remove still run update-grub.
+# A failed daemon-reload (systemd not PID 1, as in a container, or its bus down) only warns:
+# systemd reads the unit files again at the next boot, and install.sh and --remove still run
+# update-grub.
 persistenced_apply() {
 	if ! persistenced_override "$PERSISTENCED_UNIT" >"$TMP/persistenced"; then
 		persistenced_drop
