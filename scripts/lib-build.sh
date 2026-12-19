@@ -50,15 +50,40 @@ deb_has() {
 	dpkg-deb -c "$1" | awk -v p=".$2" '$6 == p { found = 1 } END { exit !found }'
 }
 
-# unsigned_modules DIR: the modules (*.ko) under DIR without a module signature, except those in
-# drivers/staging, which Canonical signs only when listed in its signature-inclusion file.
+# module_tail FILE: the last 28 bytes of the module FILE (.ko, or .ko.zst, .ko.xz or .ko.gz
+# decompressed, as modules_install signs before it compresses), NULs dropped (bash can't hold
+# them, and the signature's marker has none). Fails if FILE can't be read or decompressed.
+module_tail() {
+	local -a st
+	case $1 in
+	*.zst) zstd -dcq -- "$1" ;;
+	*.xz) xz -dc -- "$1" ;;
+	*.gz) gzip -dc -- "$1" ;;
+	*) cat -- "$1" ;;
+	esac 2>/dev/null | tail -c 28 | tr -d '\0'
+	st=("${PIPESTATUS[@]}")
+	[[ ${st[0]} -eq 0 ]]
+}
+
+# unsigned_modules DIR: the modules (*.ko, *.ko.zst, *.ko.xz, *.ko.gz) under DIR without a
+# module signature, one per line, except those in drivers/staging, which Canonical signs only
+# when listed in its signature-inclusion file. Fails, saying why on stderr, if DIR has no other
+# module (so nothing was checked) or a module can't be decompressed.
 unsigned_modules() {
-	local f
+	local f t n=0 bad=0
 	while IFS= read -r -d '' f; do
-		# The last 28 bytes, newline included (the x keeps it; tr drops NULs, which bash can't
-		# hold and which the marker hasn't).
-		[[ $(tail -c 28 "$f" | tr -d '\0'; echo x) == $'~Module signature appended~\nx' ]] || printf '%s\n' "$f"
-	done < <(find "$1" -name '*.ko' ! -path '*/drivers/staging/*' -print0)
+		n=$((n + 1))
+		# The x keeps the marker's trailing newline through $(...).
+		if ! t=$(module_tail "$f" && echo x); then
+			printf 'cannot read or decompress %s\n' "$f" >&2
+			bad=1
+		elif [[ $t != $'~Module signature appended~\nx' ]]; then
+			printf '%s\n' "$f"
+		fi
+	done < <(find "$1" \( -name '*.ko' -o -name '*.ko.zst' -o -name '*.ko.xz' -o -name '*.ko.gz' \) \
+		! -path '*/drivers/staging/*' -print0)
+	[[ $n -gt 0 ]] || { printf 'no modules (*.ko, *.ko.zst, *.ko.xz, *.ko.gz) outside drivers/staging under %s\n' "$1" >&2; return 1; }
+	return "$bad"
 }
 
 # base_config DEB PATH SHA256 OUT: the file PATH (e.g. the kernel config in a linux-headers

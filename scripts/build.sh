@@ -116,8 +116,8 @@ deb_has "$BUILD/linux-image-${RELEASE}_${RELEASE}_arm64.deb" "/boot/vmlinuz-$REL
 # script can't run; the kernel then taints itself on loading it.
 MODULES=$OBJ/debian/linux-image-$RELEASE/lib/modules
 [[ -d $MODULES ]] || die "no $MODULES (where bindeb-pkg puts linux-image-$RELEASE's modules)"
-UNSIGNED=$(unsigned_modules "$MODULES" | wc -l)
-[[ $UNSIGNED -eq 0 ]] || die "$UNSIGNED modules in linux-image-$RELEASE are not signed (see the SIGN lines above)"
+UNSIGNED=$(unsigned_modules "$MODULES") || die "cannot check the module signatures of linux-image-$RELEASE (see above)"
+[[ -z $UNSIGNED ]] || die "$(wc -l <<<"$UNSIGNED") modules in linux-image-$RELEASE are not signed (see the SIGN lines above)"
 
 # NVIDIA: the driver is Ubuntu's nvidia-dkms-<branch>-open, which install.sh installs and DKMS
 # builds for this kernel. Our patched DKMS package (scripts/nvidia-dkms.sh) is parked: not built.

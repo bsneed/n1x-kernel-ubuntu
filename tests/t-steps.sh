@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Tests of lib-steps.sh's steps, with stand-ins for apt-get, dkms and modinfo that log their
-# calls, a fake /etc/dkms/nvidia.conf, /etc/default/grub and grub.cfg; and the order of the steps
-# in install.sh.
+# calls, a fake /etc/dkms/nvidia.conf, /etc/default/grub and grub.cfg.
 # Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # literal install.sh and apt text in single quotes
@@ -135,40 +134,10 @@ eq "report: no grub.cfg only warns" "0|WARNING: cannot tell which kernel $GRUB_C
 unset -f cfg
 unset GRUB_FILE GRUB_DROPINS GRUB_CFG
 
-# --- the order of install.sh's steps -------------------------------------------------------------
-# body MODE: do_MODE's lines in install.sh, trimmed
-body() { sed -n "/^do_$1() {/,/^}/p" scripts/install.sh | sed 's/^[[:space:]]*//'; }
-line_of() { body "$1" | grep -nF -- "$2" | head -1 | cut -d: -f1; }
-before() { # before MODE A B: A's first line comes before B's
-	local a b
-	a=$(line_of "$1" "$2") b=$(line_of "$1" "$3")
-	[[ -n $a && -n $b && $a -lt $b ]] && echo yes || echo "no ($2: ${a:-none}, $3: ${b:-none})"
-}
-eq "install: refuses a 7.3 install before anything" yes "$(before install refuse_legacy 'apt_simulate install')"
-eq "install: the NVIDIA version comes from dpkg" yes "$(before install 'nvidia_userspace_version "$BRANCH"' 'apt_simulate install')"
-eq "install: simulates before it changes anything" yes "$(before install 'apt_simulate install' 'mkdir -p "$STATE"')"
-eq "install: keeps DKMS off Canonical's kernels before nvidia-dkms installs" yes "$(before install nvidia_dkms_conf_apply 'if ! "${APT[@]}" install')"
-eq "install: checks the NVIDIA driver of our kernel before the initramfs" yes "$(before install 'if ! nvidia_for_release' 'update-initramfs -u -k all')"
-eq "install: takes a new kernel off when apt fails" 1 "$(body install | grep -A1 -F 'if ! "${APT[@]}" install' | grep -c 'install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"')"
-eq "install: ... and when it has no NVIDIA driver" 1 "$(body install | grep -A1 -F 'if ! nvidia_for_release' | grep -c 'install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"')"
+# --- what install.sh never does -------------------------------------------------------------------
+# install.sh's flows run in tests/t-install-flow.sh and t-remove-flow.sh. That it never changes
+# GRUB's default or the kernel command line is checked in its text as well: a call to one of
+# these would go to the host's real tool there, which a test must not run.
 eq "install: never sets GRUB_DEFAULT or a default entry" 0 "$(cat scripts/install.sh scripts/lib-steps.sh | grep -c -e 'grub-set-default' -e 'grub-reboot "' -e 'GRUB_DEFAULT=saved' -e 'pci=')"
-eq "install: reports what GRUB boots after update-grub" yes "$(before install 'update-grub ||' grub_report)"
-eq "remove: refuses a 7.3 install" yes "$(before remove refuse_legacy 'apt_simulate remove')"
-eq "remove: simulates the purge first" yes "$(before remove 'apt_simulate remove' '"${APT[@]}" purge')"
-eq "remove: the DKMS setting goes after the purge" yes "$(before remove '"${APT[@]}" purge' nvidia_dkms_conf_drop)"
-eq "remove: Ubuntu's DKMS package only when install.sh installed it" 1 "$(body remove | grep -c 'if \[\[ -f $STATE/installed-by-install.sh \]\]; then')"
-eq "install: records that it installed it" 1 "$(body install | grep -c 'if \[\[ -z $have \]\]; then echo "$NV_DKMS" >"$STATE/installed-by-install.sh"; fi')"
-# The machine check reads the file is_proart_p16 reads, and names something when it can't.
-eq "install: names the machine from DMI_PRODUCT" "ok|ProArt P16 H7607BA|a machine without $T/no-dmi" \
-	"$(body install | grep -c '^warn "tested on the ASUS ProArt P16 H7607BA only; this is $(cat "$DMI_PRODUCT" 2>/dev/null' | sed 's/^1$/ok/')|$(printf 'ProArt P16 H7607BA\n' >"$T/dmi"; DMI_PRODUCT=$T/dmi; cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")|$(DMI_PRODUCT=$T/no-dmi; cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")"
-eq "install: reads no DMI file itself" 0 "$(grep -c /sys/class/dmi scripts/install.sh)"
-eq "install: asks DKMS only through nvidia_dkms_status before it installs DKMS" "0 1" \
-	"$(body install | grep -cE '(^|[(|;&] *)dkms status') $(body install | grep -c 'foreign=$(nvidia_dkms_status | nvidia_dkms_foreign')"
-eq "install: DKMS gets the upstream version, not the package's" "1 1" \
-	"$(body install | grep -c '^dkver=$(nvidia_dkms_version "$nvver")$') $(body install | grep -c '^if ! nvidia_for_release "$dkver"; then$')"
-eq "remove: unbuilds DKMS's nvidia for our kernels before the purge" yes "$(before remove nvidia_dkms_unbuild '"${APT[@]}" purge')"
-eq "remove: ... after the simulation" yes "$(before remove 'apt_simulate remove' nvidia_dkms_unbuild)"
-eq "remove: says it removes the running kernel only when it is in the purge" "1 1 0" \
-	"$(body remove | grep -c '^if \[\[ " ${kpkgs\[\*\]} " == \*" linux-image-$(uname -r) "\* \]\]; then$') $(body remove | grep -c '^running=1$') $(grep -c 'is_n1x_release "$(uname -r)"' scripts/install.sh)"
-unset -f body line_of before steps
+unset -f steps
 unset RELEASE TMP APT

@@ -24,33 +24,18 @@
 #         Ubuntu's nvidia-dkms-<branch>-open if install.sh installed it, and what it wrote)
 # Run with: sudo bash scripts/install.sh [--debs DIR] | --remove
 set -euo pipefail
-. "$(dirname "$0")/lib.sh"
-. "$(dirname "$0")/grub.sh"
-. "$(dirname "$0")/lib-nvidia.sh"
-. "$(dirname "$0")/lib-install.sh"
-. "$(dirname "$0")/lib-i2c-hid.sh"
-. "$(dirname "$0")/lib-steps.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/grub.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-nvidia.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-install.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-i2c-hid.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-steps.sh"
 
-DEBS=$REPO/out MODE=install
-while [[ $# -gt 0 ]]; do
-	case $1 in
-	--debs) need_arg $# "$1"; DEBS=$2; shift 2 ;;
-	--remove) MODE=remove; shift ;;
-	*) die "unknown option $1 (see the header of $0)" ;;
-	esac
-done
-require_root
-load_sources
-RELEASE=$(kernel_release "$CANONICAL_VERSION" "$N1X_REVISION")
-BRANCH=$NVIDIA_BRANCH
-NV_DKMS=nvidia-dkms-$BRANCH-open
 # What --remove takes away besides our packages: the DKMS package, if install.sh installed it.
 STATE=/var/lib/n1x-kernel-ubuntu
 GRUB_FILE=/etc/default/grub GRUB_DROPINS=/etc/default/grub.d GRUB_CFG=/boot/grub/grub.cfg
-export DEBIAN_FRONTEND=noninteractive
+OS_RELEASE=/etc/os-release
 APT=(apt-get -y -q -o Dpkg::Options::=--force-confold)
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
 
 # The 7.3 kernels' install.sh pinned NVIDIA to 620.73.04 and replaced Ubuntu's DKMS package with
 # its own; its --remove puts that back, which this one doesn't know how to.
@@ -63,7 +48,7 @@ refuse_legacy() {
 do_install() {
 	[[ $(dpkg --print-architecture) == arm64 ]] || die "arm64 only"
 	# shellcheck source=/dev/null
-	[[ $(. /etc/os-release && echo "$VERSION_ID") == 26.04 ]] || die "Ubuntu 26.04 only"
+	[[ $(. "$OS_RELEASE" && echo "$VERSION_ID") == 26.04 ]] || die "Ubuntu 26.04 only"
 	n1x_gpu >/dev/null || die "no RTX Spark N1X GPU (10de:2e03, 2e06 or 2e13): this is for N1x laptops only"
 	is_proart_p16 ||
 		warn "tested on the ASUS ProArt P16 H7607BA only; this is $(cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")"
@@ -125,7 +110,10 @@ do_install() {
 		die "the NVIDIA $dkver driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$dkver/build/make.log), and the N1x has no other display driver. Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
 	fi
 	early_load_drop
-	# The kernel loads the NVIDIA modules from the initramfs (nvidia-kernel-common's hook).
+	# 26.04's update-initramfs is dracut's. Its initramfs leaves the NVIDIA modules out (on
+	# rtx24 they load from /lib/modules after the switch to the root file system;
+	# nvidia-kernel-common's framebuffer-nvidia hook is initramfs-tools', which 26.04 doesn't
+	# run). The refresh drops what early_load_drop took away, in every kernel's initramfs.
 	msg "Refreshing every initramfs"
 	update-initramfs -u -k all ||
 		die "update-initramfs failed (see above; is /boot full?); fix that and run install.sh again, or go back with --remove"
@@ -172,4 +160,26 @@ do_remove() {
 	echo "Removed. GRUB boots the newest of Canonical's kernels again$([[ $running -eq 0 ]] || echo "; reboot")."
 }
 
-"do_$MODE"
+main() {
+	DEBS=$REPO/out MODE=install
+	while [[ $# -gt 0 ]]; do
+		case $1 in
+		--debs) need_arg $# "$1"; DEBS=$2; shift 2 ;;
+		--remove) MODE=remove; shift ;;
+		*) die "unknown option $1 (see the header of $0)" ;;
+		esac
+	done
+	require_root
+	load_sources
+	RELEASE=$(kernel_release "$CANONICAL_VERSION" "$N1X_REVISION")
+	BRANCH=$NVIDIA_BRANCH
+	NV_DKMS=nvidia-dkms-$BRANCH-open
+	export DEBIAN_FRONTEND=noninteractive
+	TMP=$(mktemp -d)
+	trap 'rm -rf "$TMP"' EXIT
+	"do_$MODE"
+}
+
+# Run, unless sourced: tests/t-install-flow*.sh source this to run main as a user, with
+# stand-ins for apt, dpkg and DKMS and fake paths.
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"

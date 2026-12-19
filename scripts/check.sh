@@ -7,8 +7,9 @@
 # is left to take that place, the NVIDIA modules are DKMS's for this kernel and match the user
 # space, DKMS leaves Canonical's kernels to their prebuilt modules, what scripts/install.sh set
 # up (/etc/dkms/nvidia.conf, nvidia-persistenced override) is in place, and on the ProArt P16
-# that i2c-hid has patches/ubuntu/0002 (its probe retry) and that the EC can wake it (no
-# ignore_wake workaround left from before patches/ubuntu/0004).
+# that i2c-hid has patches/ubuntu/0002 (its probe retry) and that the kernel command line keeps
+# the ignore_wake workaround Canonical's kernel and deep sleep need (patches/ubuntu/0004 covers
+# only this kernel's suspend-to-idle).
 # Prints one line per item: OK, WARN or FAIL (as proart-p16-linux's tools/check.sh does).
 # Remove: nothing to remove; it only reads.
 # Run with: bash scripts/check.sh
@@ -19,6 +20,10 @@ set -uo pipefail
 . "$(dirname "$0")/lib-install.sh"
 . "$(dirname "$0")/lib-i2c-hid.sh"
 . "$(dirname "$0")/lib-ec-wake.sh"
+# What it reads, overridable (tests/t-check-flow.sh runs it on fake ones).
+GRUB_FILE=${GRUB_FILE:-/etc/default/grub} GRUB_DROPINS=${GRUB_DROPINS:-/etc/default/grub.d}
+GRUB_CFG=${GRUB_CFG:-/boot/grub/grub.cfg}
+SYS_MODULE=${SYS_MODULE:-/sys/module} DRM_ROOT=${DRM_ROOT:-/sys/class/drm} PROC_STAT=${PROC_STAT:-/proc/stat}
 load_sources
 RELEASE=$(kernel_release "$CANONICAL_VERSION" "$N1X_REVISION")
 
@@ -34,15 +39,15 @@ if [[ $k == "$RELEASE" ]]; then OK "running $k"; else FAIL "running $k, not $REL
 for old in $(legacy_kernels); do
 	WARN "$old (a 7.3 n1x kernel) is still installed and sorts above $RELEASE in GRUB (sudo apt purge linux-image-$old linux-headers-$old)"
 done
-def=$(grub_setting GRUB_DEFAULT)
+def=$(grub_setting GRUB_DEFAULT "$GRUB_FILE" "$GRUB_DROPINS")
 note=$(grub_default_note "$def" "$RELEASE")
 [[ -z $note ]] || WARN "$note"
-if [[ -r /boot/grub/grub.cfg ]]; then
-	first=$(grub_first_kernel /boot/grub/grub.cfg 2>/dev/null)
+if [[ -r $GRUB_CFG ]]; then
+	first=$(grub_first_kernel "$GRUB_CFG" 2>/dev/null)
 	if [[ $first == "$RELEASE" ]]; then OK "GRUB's first entry (its default with GRUB_DEFAULT=0) boots $RELEASE"
 	else WARN "GRUB's first entry boots ${first:-(none found)}, not $RELEASE"; fi
 else
-	WARN "cannot read /boot/grub/grub.cfg, so GRUB's first entry is unchecked (sudo bash scripts/check.sh)"
+	WARN "cannot read $GRUB_CFG, so GRUB's first entry is unchecked (sudo bash scripts/check.sh)"
 fi
 
 echo "== NVIDIA"
@@ -52,7 +57,7 @@ else
 	FAIL "$want"
 	want=''
 fi
-nvver=$(cat /sys/module/nvidia/version 2>/dev/null)
+nvver=$(cat "$SYS_MODULE/nvidia/version" 2>/dev/null)
 if [[ -n $want && $nvver == "${want%%-*}" ]]; then OK "nvidia module $nvver loaded"
 else FAIL "nvidia module '${nvver:-not loaded}', want ${want%%-*}"; fi
 ko=$(modinfo -n nvidia 2>/dev/null)
@@ -61,16 +66,18 @@ if [[ $ko == */updates/dkms/* ]] && nvidia_dkms_status 2>/dev/null | nvidia_dkms
 else
 	FAIL "nvidia module is not DKMS's for $k (${ko:-none}; sudo bash scripts/install.sh)"
 fi
-# The kernel loads nvidia*.ko from the initramfs (nvidia-kernel-common's framebuffer-nvidia
-# hook), so a module rebuilt after the initramfs, or after this boot, is not the one running.
-loaded=$(cat /sys/module/nvidia/srcversion 2>/dev/null)
+# The running module is the one loaded at boot: from /lib/modules (26.04's dracut initramfs leaves
+# the NVIDIA modules out), or from an initramfs that holds them (initramfs-tools runs
+# nvidia-kernel-common's framebuffer-nvidia hook). A module rebuilt after this boot, or one an
+# initramfs holds an older copy of, is not the installed one.
+loaded=$(cat "$SYS_MODULE/nvidia/srcversion" 2>/dev/null)
 if [[ -f $ko && -n $loaded ]]; then
 	if [[ $loaded == "$(modinfo -F srcversion nvidia 2>/dev/null)" ]]; then
 		OK "running nvidia module is the installed one (srcversion $loaded)"
-	elif [[ $(stat -c %Y "$ko") -gt $(awk '/^btime/{print $2}' /proc/stat) ]]; then
+	elif [[ $(stat -c %Y "$ko") -gt $(awk '/^btime/{print $2}' "$PROC_STAT") ]]; then
 		WARN "nvidia module rebuilt after this boot: reboot to load it"
 	else
-		FAIL "running nvidia module is not the installed one: the initramfs holds another (sudo update-initramfs -u -k $k, reboot)"
+		FAIL "running nvidia module is not the installed one: an initramfs may hold another (sudo update-initramfs -u -k $k, reboot)"
 	fi
 fi
 check "nvidia-smi ($(nvidia-smi --query-gpu=name,driver_version,pstate --format=csv,noheader 2>/dev/null))" 'nvidia-smi -L'
@@ -90,7 +97,7 @@ fi
 
 if is_proart_p16; then
 	echo "== Keyboard and touchpad (ProArt P16, docs/i2c-hid-probe-retry.md)"
-	s=$(i2c_hid_retry_status "$(modinfo -n i2c_hid 2>/dev/null)" "$(cat /sys/module/i2c_hid/srcversion 2>/dev/null)" \
+	s=$(i2c_hid_retry_status "$(modinfo -n i2c_hid 2>/dev/null)" "$(cat "$SYS_MODULE/i2c_hid/srcversion" 2>/dev/null)" \
 		"$(modinfo -F srcversion i2c_hid 2>/dev/null)" "$k")
 	"${s%% *}" "${s#* }"
 	echo "== Suspend (ProArt P16, docs/ec-s2idle-wake.md)"
@@ -101,7 +108,7 @@ fi
 # Further sections (one "== Name" heading and its lines each) go here, before Displays.
 
 echo "== Displays"
-for c in /sys/class/drm/card*-*; do
+for c in "$DRM_ROOT"/card*-*; do
 	[[ -r $c/status ]] || continue
 	s=$(cat "$c/status")
 	[[ $s == connected ]] || continue

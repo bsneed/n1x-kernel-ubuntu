@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Tests of lib-build.sh: Canonical's source package (the .dsc check, dpkg-source -x, patches on
-# the unpacked tree), the base config, build.sh's config line and output, the checkout's
-# commit, and the parked DKMS package templates.
+# the unpacked tree), the base config, build.sh's config line, the checkout's commit, and the
+# parked DKMS package templates. Module signatures: tests/t-modsign.sh; build.sh as a whole:
+# tests/t-build-flow.sh.
 # Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # literal build.sh text and inner bash scripts in single quotes
@@ -174,22 +175,6 @@ if command -v dpkg-deb >/dev/null; then
 else
 	skip "deb_has" "no dpkg-deb"
 fi
-M=$T/mods/7.0.0-2027.28-n1x1/kernel
-mkdir -p "$M/net" "$M/drivers/staging/x" "$M/drivers/gpu"
-printf 'elf\0\0~Module signature appended~\n' >"$M/net/signed.ko"
-printf 'elf\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' >"$M/net/unsigned.ko"
-printf '~Module signature appended~' >"$M/drivers/gpu/no-newline.ko"
-printf 'elf' >"$M/drivers/staging/x/staging.ko"
-printf 'elf' >"$M/net/modules.order"
-eq "unsigned modules: the unsigned ones, staging and non-modules aside" \
-	"$M/drivers/gpu/no-newline.ko|$M/net/unsigned.ko" "$(unsigned_modules "$T/mods" | sort | paste -sd'|')"
-rm "$M/net/unsigned.ko" "$M/drivers/gpu/no-newline.ko"
-eq "unsigned modules: none" "" "$(unsigned_modules "$T/mods")"
-rm -rf "$T/mods"
-unset M
-eq "build.sh checks vmlinuz with deb_has and every module's signature" "1 1 1" \
-	"$(grep -c '^deb_has "$BUILD/linux-image-${RELEASE}_${RELEASE}_arm64.deb" "/boot/vmlinuz-$RELEASE" ||$' scripts/build.sh) $(grep -c '^UNSIGNED=$(unsigned_modules "$MODULES" | wc -l)$' scripts/build.sh) $(grep -c '^\[\[ $UNSIGNED -eq 0 \]\] || die' scripts/build.sh)"
-
 # --- build.sh's own config line ------------------------------------------------------------------
 eq "release config" 'CONFIG_VERSION_SIGNATURE="n1x-kernel-ubuntu 7.0.0-2027.28-n1x1"' "$(release_config 7.0.0-2027.28-n1x1)"
 printf 'CONFIG_VERSION_SIGNATURE="n1x-kernel-ubuntu 7.0.0-2027.28-n1x1"\n' >"$T/.config-sig"
@@ -198,19 +183,7 @@ eq "release config: config-check takes it" 0 "$(bash scripts/config-check.sh "$T
 printf 'CONFIG_VERSION_SIGNATURE="Ubuntu 7.0.0-2027.28-nvidia-bos 7.0.14"\n' >"$T/.config-sig"
 eq "release config: config-check catches Canonical's left in place" 1 \
 	"$(bash scripts/config-check.sh "$T/release.config" "$T/.config-sig" >/dev/null 2>&1; echo $?)"
-eq "build.sh merges it after config/n1x.config and checks it" "1 1" \
-	"$(grep -c '"$REPO/config/n1x.config" "$BUILD/release.config" >/dev/null)$' scripts/build.sh) $(grep -c '^bash "$REPO/scripts/config-check.sh" "$BUILD/release.config" "$OBJ/.config"$' scripts/build.sh)"
-
-# --- build.sh's output -------------------------------------------------------------------------
-eq "build.sh copies the kernel's .debs to out/" 1 \
-	"$(grep -c '^cp "$BUILD"/linux-image-"$RELEASE"_\*.deb "$BUILD"/linux-headers-"$RELEASE"_\*.deb "$OUT"/$' scripts/build.sh)"
-eq "build.sh checksums every .deb in out/" 1 "$(grep -c '^(cd "$OUT" && sha256sum ./\*.deb >SHA256SUMS)$' scripts/build.sh)"
-
-# --- the switch away from Omarchy's recipe ------------------------------------------------------
-eq "build.sh no longer reads Omarchy's recipe or builds the NVIDIA DKMS package" 0 \
-	"$(grep -v '^#' scripts/build.sh | grep -c -i -e omarchy -e pkgbuild -e 'nvidia-dkms\.sh')"
-eq "build.sh builds out of tree, with Canonical's version as KERNELRELEASE" 1 \
-	"$(grep -c 'make -C "$SRC" O="$OBJ" -j"$JOBS" ARCH=arm64 KERNELRELEASE="$RELEASE"' scripts/build.sh)"
+# build.sh's merge, config checks, output and downloads: tests/t-build-flow.sh.
 
 # --- the checkout's commit ----------------------------------------------------------------------
 if command -v git >/dev/null; then
