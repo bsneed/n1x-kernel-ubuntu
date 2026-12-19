@@ -34,7 +34,7 @@ nvidia_userspace_version() {
 	while IFS= read -r line; do
 		name=${line%%=*} v=${line#*=}
 		[[ -n $name && $name != linux-* ]] || continue
-		b=$(nvidia_branch_of "$name") && [[ $b == "$branch" ]] || continue
+		if ! b=$(nvidia_branch_of "$name") || [[ $b != "$branch" ]]; then continue; fi
 		all+=("$name=$v")
 		[[ $name == "nvidia-kernel-common-$branch" ]] && want=$v
 	done

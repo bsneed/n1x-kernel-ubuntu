@@ -65,7 +65,7 @@ fails "verify_sha256 mismatch" verify_sha256 "$T/f" 0000
 eq "verify_sha256 match" ok "$(verify_sha256 "$T/f" "$X" && echo ok)"
 fails "verify_sha256 of a missing file" verify_sha256 "$T/none" "$X"
 # fetch with curl standing in: it logs its calls and writes "x" (or fails, or writes "y").
-# shellcheck disable=SC2329 # called by fetch
+# shellcheck disable=SC2317,SC2329 # called by fetch (SC2317 for shellcheck before 0.10)
 curl() { # curl ... -o DEST URL
 	echo "curl $*" >>"$T/curl-log"
 	[[ ! -f $T/curl-fails ]] || return 22

@@ -31,7 +31,7 @@ order_dpkg() {
 	done
 	printf '%s\n' "${l[@]}" | paste -sd' '
 }
-# shellcheck disable=SC2329 # run through declare -f in a bash with GRUB_FLAVOUR_ORDER set
+# shellcheck disable=SC2317,SC2329 # run through declare -f in a bash with GRUB_FLAVOUR_ORDER set
 # GRUB's own: /boot/vmlinuz-<release> paths through 10_linux's pipeline, releases back out.
 order_grub() {
 	printf '/boot/vmlinuz-%s\n' "$@" | sed -e 's/\.old$/ 1/; / 1$/! s/$/ 2/' |
