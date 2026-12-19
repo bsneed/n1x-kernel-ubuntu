@@ -21,13 +21,15 @@ review: [slice A's check](2026-12-18-canonical-rc5-exit-gate2-resolution-check-A
 | G2-A4 | nit | **Fixed** (`5a87c2e`). `docs/install.md`: take the DKMS build off after the manual purge, as `--remove` does. |
 | G2-A5 | nit | **Fixed** (`5a87c2e`). The rehearsal's "Not covered here" notes that `--remove`'s order changed after the rehearsal (`cf00af4`). It also notes that the new order was checked only with DKMS 3.2.2 on scratch trees and with the stand-ins. No recorded result changed. |
 | G2-A6 | nit | **Fixed** (`5a87c2e`). The headers of `t-config-check.sh` and `t-patch.sh` name what run.sh defines: eq, fails, skip and `$T`. |
-| G2-A7 | nit | **Fixed** (this commit). Raised by slice A's check: "a chroot" was a wrong example, because `systemctl` skips daemon-reload in a chroot and exits 0. The comment and install.md now give systemd not running as PID 1 (a container) or its bus unavailable. |
-| G2-A8 | nit | **Fixed** (this commit). Raised by slice A's check: lib-flow.sh's header now lists `fail-systemctl`, `fail-grub-set-default` and `fail-grub-reboot`. |
+| G2-A7 | nit | **Fixed** (`ee7e08f`). Raised by slice A's check: "a chroot" was a wrong example, because `systemctl` skips daemon-reload in a chroot and exits 0. The comment and install.md now give systemd not running as PID 1 (a container) or its bus unavailable. Checked in [check 2](2026-12-18-canonical-rc5-exit-gate2-resolution-check-A2.md) with real `systemctl` runs in namespaces. |
+| G2-A8 | nit | **Fixed** (`ee7e08f`). Raised by slice A's check: lib-flow.sh's header now lists `fail-systemctl`, `fail-grub-set-default` and `fail-grub-reboot`, all nine switches the stand-ins honour (check 2). |
+| G2-A9 | nit | **Fixed** (this commit). Raised by check 2: the evidence below left out that `patches/ubuntu/README.md` also changed. It now says so. `apply_patch_dir` (`scripts/lib.sh`) applies only `*.patch`, so that file isn't a build input. |
 
-Evidence at this commit:
+Evidence at `ee7e08f`:
 - `bash tests/run.sh` with shellcheck 0.9.0 on PATH: 2341 passed, 0 failed, 1 skipped (the
   `.dsc` check, with no `build/dl`).
 - shellcheck 0.9.0, run with CI's command: clean.
-- No kernel input changed since the rehearsal build from `1d81097`. Only 0004's commit message
-  changed in `patches/`, so the rehearsal's `.deb`s (image `e6cff56e…`, headers `c9b0ca4f…`)
-  are still the build of this branch.
+- No kernel input changed since the rehearsal build from `1d81097`. In `patches/`, only 0004's
+  commit message and `patches/ubuntu/README.md` (which the build doesn't apply) changed, and
+  `config/` and `sources` are unchanged. So the rehearsal's `.deb`s (image `e6cff56e…`,
+  headers `c9b0ca4f…`) are still the build of this branch.
