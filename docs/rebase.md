@@ -163,12 +163,29 @@ for q in $(ls -r patches/ubuntu/001[0-8]-*.patch); do
 done
 ```
 
+The loop prints nothing, too, when Canonical's last patch of the series differs from ours (a
+backport that resolved a conflict, say): that patch doesn't reverse, and the ones under it can't
+reverse beneath it. So when it prints no `carried:`, look for the series in Canonical's changelog,
+which lists upstream subjects and wraps the long ones. This prints each subject of 0010–0018 that
+it names (`tr` undoes the wrapping; the `awk` joins a folded `Subject:`):
+
+```sh
+grep -oF -f <(awk '/^Subject: /{s=$0; next} s && /^[ \t]/{s=s $0; next}
+	s{gsub(/[ \t]+/, " ", s); sub(/^Subject: (\[PATCH[^]]*\] )?/, "", s); print s; s=""}' \
+	patches/ubuntu/001[0-8]-*.patch) <(tr -s ' \n' '  ' < "$T/debian.nvidia-bos/changelog") |
+	sort -u
+```
+
 - **For 0010–0018, `carried:` down to P and no `stopped:`: Canonical carries P up to the last
   `carried:` patch, all of them in full.** Delete each of them as below (reverse 0), then run
   `--prepare-only` again: the next patch of the series applies, or fails and gets this step again.
-  No `carried:` line means Canonical doesn't carry the series from P on; judge P by its own
-  reverse run, as for any other patch. `stopped:` means Canonical's series differs from ours at
-  that patch: compare it with Canonical's commit by hand.
+  No `carried:` line and no subject from the changelog means Canonical doesn't carry the series
+  from P on; judge P by its own reverse run, as for any other patch. `stopped:` means Canonical's
+  series differs from ours at that patch, or later commits in Canonical's tree changed its lines
+  (as a 7.2+ base would, with upstream's 115553b80f77, b7ebbf9f7aea and f93836b23677 on top of
+  the series). No `carried:` line but a subject from the changelog means Canonical has some of
+  the series, with its own version of the last patch it has. Either way, compare ours with
+  Canonical's commits by hand.
 - **Reverse 0: Canonical carries it.** Only when the whole patch reverses cleanly, every file and
   every hunk. Delete the patch, its tests and its fixtures, add a line to
   [patches/ubuntu/README.md](../patches/ubuntu/README.md) under the table saying when and why it
@@ -176,10 +193,10 @@ done
   that series, so drop the patches Canonical has from `r8152_series` (or the whole test, with its
   `r8152.c` fixture, when all of them went).
 - **Reverse 1, but some files or hunks reverse cleanly: Canonical carries part of it.** For
-  0010–0018, only when the loop above printed no `carried:`. Don't delete it. Rebase it to the
-  hunks that remain: take out what reversed cleanly, keep the rest, and check the result on a
-  fresh tree again (forward 0). Say in its header and its doc what Canonical took and in which
-  version, and drop the tests and fixtures of what went.
+  0010–0018, only when the loop above printed no `carried:` and the changelog names none of the
+  series. Don't delete it. Rebase it to the hunks that remain: take out what reversed cleanly,
+  keep the rest, and check the result on a fresh tree again (forward 0). Say in its header and
+  its doc what Canonical took and in which version, and drop the tests and fixtures of what went.
 - **Reverse 1 and nothing reverses: it no longer fits.** Refresh it against the new tree, keeping
   its header, and say what changed in the header and in its doc. Its files in `build/` may hold
   the hunks that did apply; refresh it against the fresh tree.
