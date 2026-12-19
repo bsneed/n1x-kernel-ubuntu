@@ -66,7 +66,9 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
    can't take an entry out of `Before=`, so the file is the packaged unit without that line,
    with a header saying so. Every run of `install.sh` writes it again from the installed unit
    (run it after an NVIDIA update), and deletes it once the packaged unit no longer has the
-   line. An override you wrote yourself is left alone.
+   line. An override you wrote yourself is left alone. After writing or deleting it, it runs
+   `systemctl daemon-reload`; if that fails (no systemd running, a chroot), it warns and goes
+   on, and systemd reads the change at the next boot. `--remove` does the same.
 6. Runs `update-grub` and says which kernel GRUB boots by default.
 
 It records in `/var/lib/n1x-kernel-ubuntu/installed-by-install.sh` that it installed
@@ -139,5 +141,5 @@ running kernel: reboot then. It also refuses a 7.3 install, as `install.sh` does
   3.2.2's `kernel_prerm` looks for it under `uname -m`'s architecture (`aarch64`), which finds
   a build the kernel's own DKMS hook made, but not one `nvidia-dkms`'s postinst made, under
   dpkg's (`arm64`); that one stays in `dkms status` and `/lib/modules/<release>/updates/dkms`.
-  Take it off first, with the architecture `dkms status` shows:
+  After the purge, take it off, with the architecture `dkms status` shows:
   `sudo dkms unbuild nvidia/620.85.02 -k 7.0.0-2027.28-n1x1 -a arm64` (`--remove` does this).

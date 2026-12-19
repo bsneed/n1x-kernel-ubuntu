@@ -19,6 +19,8 @@
 #   boot/          /boot, as BOOT_ROOT: apt-get adds and removes vmlinuz-<release>;
 #   uname-r, arch  uname -r and dpkg --print-architecture; sb: mokutil --sb-state;
 #   modinfo/MODULE.FIELD   what modinfo -n (FIELD n) or -F FIELD prints for MODULE;
+#   fence          fence:yes or fence:no, whether $FLOW/dkms/nvidia.conf (NVIDIA_DKMS_CONF)
+#                  existed when apt-get last installed nvidia-dkms-*, whose postinst builds;
 #   fail-NAME      makes a call fail: fail-apt-install, fail-apt-purge, fail-sim,
 #                  fail-dkms-install, fail-update-initramfs, fail-update-grub.
 # Sourced by the tests; flow_stubs writes the stand-ins.
@@ -82,6 +84,9 @@ flow_stubs() {
 			# build off (dkms remove --all). A kernel image brings /boot/vmlinuz; its removal
 			# hook (dkms kernel_prerm) takes off its builds under uname -m's architecture only.
 			[[ $verb != install || $p != nvidia-dkms-* || ! -e $FLOW/bin/dkms.off ]] || mv "$FLOW/bin/dkms.off" "$FLOW/bin/dkms"
+			if [[ $verb == install && $p == nvidia-dkms-* ]]; then
+				if [[ -e $FLOW/dkms/nvidia.conf ]]; then echo fence:yes; else echo fence:no; fi >"$FLOW/fence"
+			fi
 			if [[ $p == linux-image-* ]]; then
 				k=${p#linux-image-}
 				if [[ $verb == install ]]; then touch "$FLOW/boot/vmlinuz-$k"; else rm -f "$FLOW/boot/vmlinuz-$k"; fi

@@ -55,6 +55,15 @@ if command -v dpkg-deb >/dev/null; then
 	eq "persistenced: --remove deletes ours, then daemon-reload, before update-grub" "0|$RELOAD|none|1" \
 		"$(pc_install --remove)|$(pc_has)|$(grep -cxF "==> Removed $FLOW/override" "$FLOW/out")"
 	eq "persistenced: --remove again: nothing to delete, no reload" "0|update-initramfs -u -k all|update-grub" "$(pc_install --remove)"
+
+	# A failed daemon-reload (no systemd bus, a chroot) warns, and the rest still runs.
+	flow_machine && cp tests/fixtures/nvidia-persistenced-620.service "$FLOW/unit" && touch "$FLOW/fail-systemctl"
+	eq "persistenced: daemon-reload fails: install warns, writes the override, still runs update-grub and is done" \
+		"0|$RELOAD|override|1|1|" "$(pc_install --debs "$FLOW/debs")|$(pc_has)|$(grep -c "^Done. Reboot into $FLOW_REL" "$FLOW/out")|$(grep -cxF \
+		"WARNING: systemctl daemon-reload failed (see above); systemd reads the nvidia-persistenced override at the next boot" "$FLOW/err")|$(flow_err)"
+	eq "persistenced: daemon-reload fails: --remove warns, deletes ours, still runs update-grub, and its record goes" \
+		"0|$RELOAD|none|1|none|no state|Removed. GRUB boots the newest of Canonical's kernels again." \
+		"$(pc_install --remove)|$(pc_has)|$(grep -cxF "WARNING: systemctl daemon-reload failed (see above); systemd goes back to the packaged nvidia-persistenced unit at the next boot" "$FLOW/err")|$(flow_ours)|$([[ -e $FLOW/state ]] && echo state || echo no state)|$(tail -1 "$FLOW/out")"
 	unset -f pc_install pc_expected pc_has
 	unset FLOW CYCLE RELOAD
 else

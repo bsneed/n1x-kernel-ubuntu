@@ -33,7 +33,7 @@ chk() {
 	local out rc
 	out=$(env PATH="$(flow_path)" FLOW="$FLOW" BOOT_ROOT="$FLOW/boot" GRUB_FILE="$FLOW/grub" GRUB_DROPINS="$FLOW/grub.d" \
 		GRUB_CFG="$FLOW/grub.cfg" SYS_MODULE="$FLOW/sys" DRM_ROOT="$FLOW/drm" PROC_STAT="$FLOW/stat" \
-		NVIDIA_DKMS_CONF="$FLOW/dkms/nvidia.conf" PERSISTENCED_UNIT="$FLOW/no-unit" PERSISTENCED_OVERRIDE="$FLOW/no-override" \
+		NVIDIA_DKMS_CONF="$FLOW/dkms/nvidia.conf" PERSISTENCED_UNIT="$FLOW/unit" PERSISTENCED_OVERRIDE="$FLOW/override" \
 		DMI_PRODUCT="$FLOW/dmi" IGNORE_WAKE_PARAM="$FLOW/ignore_wake" bash scripts/check.sh 2>&1)
 	rc=$?
 	printf '%s|' "$rc"
@@ -44,9 +44,14 @@ has() { [[ "|$1|" == *"|$2|"* ]] && echo yes || echo "no: $1"; } # has CHK LINE:
 healthy
 OKL="OK gpiolib_acpi.ignore_wake=NVDA9221:00@20, kept for Canonical's kernel and for deep sleep; patches/ubuntu/0004 is inactive while it is set (docs/ec-s2idle-wake.md)"
 WARNL="WARN no gpiolib_acpi.ignore_wake=NVDA9221:00@20: suspend on Canonical's kernel, which gets the same kernel command line from GRUB, and in deep sleep wakes within seconds (docs/ec-s2idle-wake.md)"
-eq "check: all well on a P16, with ignore_wake" \
-	"0|== Kernel|OK running $R|OK GRUB's first entry (its default with GRUB_DEFAULT=0) boots $R|== NVIDIA|OK NVIDIA 620 user space $FLOW_NV|OK nvidia module 620.85.02 loaded|OK nvidia module from DKMS (F/lib/modules/$R/updates/dkms/nvidia.ko)|OK running nvidia module is the installed one (srcversion NV1)|OK nvidia-smi (NVIDIA RTX Spark, 620.85.02, P8)|OK DKMS builds the NVIDIA driver for n1x kernels only (F/dkms/nvidia.conf)|OK Canonical's kernels keep their prebuilt NVIDIA modules (no DKMS build for them)|== Keyboard and touchpad (ProArt P16, docs/i2c-hid-probe-retry.md)|OK i2c_hid retries a failed probe (patches/ubuntu/0002, F/i2c-hid.ko)|== Suspend (ProArt P16, docs/ec-s2idle-wake.md)|$OKL|== Displays|OK eDP-1 connected, 1 modes, first 2560x1600||Result: 12 OK, 0 WARN, 0 FAIL" \
-	"$(chk)"
+ALLWELL="0|== Kernel|OK running $R|OK GRUB's first entry (its default with GRUB_DEFAULT=0) boots $R|== NVIDIA|OK NVIDIA 620 user space $FLOW_NV|OK nvidia module 620.85.02 loaded|OK nvidia module from DKMS (F/lib/modules/$R/updates/dkms/nvidia.ko)|OK running nvidia module is the installed one (srcversion NV1)|OK nvidia-smi (NVIDIA RTX Spark, 620.85.02, P8)|OK DKMS builds the NVIDIA driver for n1x kernels only (F/dkms/nvidia.conf)|OK Canonical's kernels keep their prebuilt NVIDIA modules (no DKMS build for them)|== Keyboard and touchpad (ProArt P16, docs/i2c-hid-probe-retry.md)|OK i2c_hid retries a failed probe (patches/ubuntu/0002, F/i2c-hid.ko)|== Suspend (ProArt P16, docs/ec-s2idle-wake.md)|$OKL|== Displays|OK eDP-1 connected, 1 modes, first 2560x1600||Result: 12 OK, 0 WARN, 0 FAIL"
+eq "check: all well on a P16, with ignore_wake" "$ALLWELL" "$(chk)"
+# The packaged nvidia-persistenced unit (rtx24's, with the ordering cycle) and install.sh's override.
+cp tests/fixtures/nvidia-persistenced-620.service "$FLOW/unit"
+(PERSISTENCED_OVERRIDE=$FLOW/override && . scripts/lib-nvidia.sh && persistenced_override "$FLOW/unit") >"$FLOW/override"
+eq "check: install.sh's nvidia-persistenced override is OK, after the DKMS lines" \
+	"$(sed -e 's/|== Keyboard/|OK nvidia-persistenced override without the ordering cycle (F\/override)&/' -e 's/12 OK/13 OK/' <<<"$ALLWELL")" "$(chk)"
+rm "$FLOW/unit" "$FLOW/override"
 # --- ignore_wake on the P16, and elsewhere -------------------------------------------------------
 echo '(null)' >"$FLOW/ignore_wake"
 eq "check: a P16 without ignore_wake warns that suspend wakes within seconds" "0|yes|Result: 11 OK, 1 WARN, 0 FAIL" \
@@ -90,4 +95,4 @@ healthy && rm "$FLOW/grub.cfg" && printf 'GRUB_DEFAULT=saved\n' >"$FLOW/grub.d/x
 eq "check: GRUB_DEFAULT=saved from grub.d, and no grub.cfg, warn" "0|yes|yes" \
 	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "WARN $(grub_default_note saved "$R")")|$(has "$c" "WARN cannot read F/grub.cfg, so GRUB's first entry is unchecked (sudo bash scripts/check.sh)")")"
 unset -f healthy chk has
-unset FLOW R DKKO OKL WARNL dmi iw
+unset FLOW R DKKO OKL WARNL ALLWELL dmi iw

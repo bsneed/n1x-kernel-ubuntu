@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Tests of lib.sh's apply_patch, which scripts/build.sh and scripts/nvidia-dkms.sh use.
-# Sourced by tests/run.sh, which defines eq, fails, $T, $P and $OSI.
+# Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 
 mkdir -p "$T/ptree/src"

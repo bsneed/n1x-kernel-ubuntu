@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Tests of scripts/config-check.sh.
-# Sourced by tests/run.sh, which defines eq, fails, $T, $P and $OSI.
+# Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 
 # --- config-check.sh -------------------------------------------------------------------------

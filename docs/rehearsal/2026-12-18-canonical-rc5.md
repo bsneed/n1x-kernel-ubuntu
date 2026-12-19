@@ -236,5 +236,10 @@ On the machine with the fake 2028 kernel, at `6ef3980`:
 - The fallback build in `nvidia_for_release`. The package hooks built the module every time,
   so it never ran. `60fa93e` changed it to build as the kernel's hook does (no `-a`), after
   these runs.
+- `--remove`'s current order. At `6ef3980`, above, it took DKMS's NVIDIA builds off before the
+  purge; `cf00af4`, after these runs, purges first and unbuilds after, so that a failed purge
+  leaves our kernel its NVIDIA driver. That order was checked only with DKMS 3.2.2's `unbuild`
+  on scratch trees (no headers, no `build` link, no `modules.dep`, as after a purge) and with
+  the tests' stand-ins, not in the chroot.
 - Secure Boot detection through `mokutil` (not installed in the chroot); only the EFI
   variable path ran.

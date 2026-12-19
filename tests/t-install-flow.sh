@@ -22,6 +22,7 @@ if command -v dpkg-deb >/dev/null; then
 		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
 	eq "install: records that it installed nvidia-dkms-620-open, and keeps DKMS off Canonical's kernels" \
 		"record:nvidia-dkms-620-open nvidia.conf " "$(flow_ours)"
+	eq "install: /etc/dkms/nvidia.conf is there before nvidia-dkms-620-open's postinst builds" "fence:yes" "$(cat "$FLOW/fence")"
 	eq "install: our packages and the DKMS package are installed, Canonical's kernel stays" \
 		"linux-image-7.0.0-2027-nvidia-bos=7.0.0-2027.28 linux-image-$R=$R linux-headers-$R=$R nvidia-dkms-620-open=$NV" \
 		"$(grep -v -e nvidia-utils -e nvidia-kernel-common "$FLOW/dpkg-db" | cut -d' ' -f2 | paste -sd' ')"
