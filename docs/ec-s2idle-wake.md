@@ -76,6 +76,30 @@ either, so 0004 takes over only with the parameter off: for its test in suspend-
 no kernel that is booted needs the parameter. `scripts/check.sh` reports it as OK while it is set
 and warns when it is missing.
 
+### Adding the parameter
+
+A P16 set up afresh doesn't have it, and `check.sh` warns `no
+gpiolib_acpi.ignore_wake=NVDA9221:00@20`. Nothing in this repository writes it. `update-grub`
+reads every `/etc/default/grub.d/*.cfg` after `/etc/default/grub`, so one line there puts it on
+every kernel's command line. This makes the file as rtx24 has it, byte for byte:
+
+```sh
+echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT gpiolib_acpi.ignore_wake=NVDA9221:00@20"' |
+	sudo tee /etc/default/grub.d/95-n1x-ec-ignore-wake.cfg
+sudo update-grub
+```
+
+The single quotes keep `$GRUB_CMDLINE_LINUX_DEFAULT` as it is: `update-grub` expands it to the
+value from `/etc/default/grub`. Reboot, then check:
+
+```sh
+grep -o 'gpiolib_acpi.ignore_wake=[^ ]*' /proc/cmdline   # gpiolib_acpi.ignore_wake=NVDA9221:00@20
+bash scripts/check.sh
+```
+
+Under "Suspend", `check.sh` then prints `OK gpiolib_acpi.ignore_wake=NVDA9221:00@20, kept for
+Canonical's kernel and for deep sleep; …`.
+
 ## What 0004 does
 
 Five pieces, from the bottom up:

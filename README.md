@@ -202,7 +202,8 @@ To boot Canonical's kernel instead:
   kernel command line has `gpiolib_acpi.ignore_wake=NVDA9221:00@20`. With it, suspend-to-idle
   stayed asleep (1.7 to 36 minutes in the P16's journal of 2026-12-18), but opening the lid no
   longer wakes the laptop. Keep it: GRUB gives every kernel the same command line (here from
-  `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`), Canonical's kernel needs it, and ours should
+  `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`; [how to add
+  it](docs/ec-s2idle-wake.md#adding-the-parameter)), Canonical's kernel needs it, and ours should
   default to "deep" too (Canonical's config; `s2idle [deep]`), which 0004 doesn't touch. With it,
   0004's ops do nothing and ours suspends like Canonical's; without it, 0004 should keep
   suspend-to-idle asleep and let the lid wake it, untested so far
