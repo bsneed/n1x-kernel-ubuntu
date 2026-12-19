@@ -47,7 +47,7 @@ nvidia_dkms_conf_drop() {
 # DKMS's kernel removal hook finds it again.
 nvidia_for_release() {
 	local path
-	if ! nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$RELEASE" | awk -v v="$1" '$1 == v && $3 == "installed" { f = 1 } END { exit !f }'; then
+	if ! nvidia_dkms_installed "$RELEASE" "$1"; then
 		msg "Building NVIDIA $1 for $RELEASE (DKMS, several minutes)"
 		dkms install -m nvidia -v "$1" -k "$RELEASE" || return 1
 	fi
@@ -55,11 +55,21 @@ nvidia_for_release() {
 	[[ $path == */updates/dkms/* ]] || { warn "modinfo -k $RELEASE nvidia finds $path, not DKMS's module"; return 1; }
 }
 
-# nvidia_dkms_unbuild KERNEL...: DKMS's nvidia builds for KERNEL (ours, about to be purged)
-# taken off. DKMS 3.2.2's kernel removal hook looks for them under uname's architecture
-# (aarch64), where the kernel's own DKMS hook builds; nvidia-dkms's postinst builds under dpkg's
-# (arm64), and the hook leaves those in /lib/modules/KERNEL and in dkms status. The nvidia
-# module stays added, for the other kernels.
+# nvidia_dkms_installed KERNEL [VERSION]: true if DKMS has nvidia (VERSION, or any) built and
+# installed for KERNEL.
+nvidia_dkms_installed() {
+	nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$1" |
+		awk -v v="${2-}" '(v == "" || $1 == v) && $3 == "installed" { f = 1 } END { exit !f }'
+}
+
+# nvidia_dkms_unbuild KERNEL...: DKMS's nvidia builds for KERNEL (ours, just purged) taken off.
+# It runs after the purge, so that a purge that fails leaves the kernel with its NVIDIA driver.
+# DKMS 3.2.2 unbuilds from its own tree (/var/lib/dkms, dkms.conf included), so it needs neither
+# the kernel nor its headers. The kernel's removal hook (dkms kernel_prerm) has taken off the
+# builds under uname's architecture (aarch64), where the kernel's own DKMS hook builds;
+# nvidia-dkms's postinst builds under dpkg's (arm64), and the hook leaves those in
+# /lib/modules/KERNEL and in dkms status. nvidia-dkms-*-open's own removal (dkms remove --all)
+# takes every build. The nvidia module stays added, for the other kernels.
 nvidia_dkms_unbuild() {
 	local k v a
 	for k; do
@@ -70,13 +80,31 @@ nvidia_dkms_unbuild() {
 	done
 }
 
+# purge_kernels KERNEL... -- PKG...: purges PKG (our kernel packages of releases KERNEL, and
+# maybe nvidia-dkms-*-open), then takes DKMS's nvidia builds for KERNEL off. If the purge
+# fails, it says which KERNEL GRUB may still boot without an NVIDIA driver (apt may have
+# removed nvidia-dkms-*-open, and with it every build, before it failed), and fails.
+purge_kernels() {
+	local -a ks=()
+	while [[ $1 != -- ]]; do ks+=("$1"); shift; done
+	shift
+	if ! "${APT[@]}" purge "$@"; then
+		local k
+		for k in "${ks[@]}"; do
+			[[ ! -e $BOOT_ROOT/vmlinuz-$k ]] || nvidia_dkms_installed "$k" ||
+				warn "$k is still installed, and DKMS has no NVIDIA driver for it any more, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Until this succeeds, boot Canonical's kernel from GRUB's Advanced options"
+		done
+		return 1
+	fi
+	nvidia_dkms_unbuild "${ks[@]}"
+}
+
 # install_rollback PKG...: after a failed install, purges our kernel packages PKG (of RELEASE)
 # again, so that GRUB, whose default is the newest kernel, doesn't boot one without an NVIDIA
 # driver. Prints what to do if even that fails.
 install_rollback() {
 	warn "taking $* off again, so GRUB boots the kernel it booted before"
-	nvidia_dkms_unbuild "$RELEASE"
-	"${APT[@]}" purge "$@" ||
+	purge_kernels "$RELEASE" -- "$@" ||
 		die "purging $* failed too (see above), so GRUB may boot $RELEASE without an NVIDIA driver; boot another kernel from GRUB's Advanced options and run sudo bash scripts/install.sh --remove"
 }
 

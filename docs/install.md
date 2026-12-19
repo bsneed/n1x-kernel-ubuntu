@@ -44,8 +44,8 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
 3. Checks that DKMS built and installed the NVIDIA driver for our kernel (and builds it if the
    package hooks didn't), as `modinfo` sees it, under `updates/dkms`. DKMS knows the module by
    the upstream version (`nvidia/620.85.02`). If the apt transaction or that build fails, it
-   takes DKMS's build off and purges the kernel packages it just installed, so GRUB doesn't
-   boot a kernel without a display driver, and stops.
+   purges the kernel packages it just installed, so GRUB doesn't boot a kernel without a
+   display driver, then takes off what DKMS built for it, and stops.
 4. On the ProArt P16, deletes `/etc/dracut.conf.d/50-i2c-hid-early.conf` if `install.sh` wrote
    it (the unreleased kernels 7.3.0-n1x3 and n1x4 loaded i2c-hid early from the initramfs); the
    probe retry in `patches/ubuntu/0002` replaces it
@@ -106,9 +106,15 @@ Canonical's kernel, its prebuilt NVIDIA modules (which also provide `nvidia-dkms
 `nvidia-driver-620-open`) and its metapackages stay. Then it deletes `/etc/dkms/nvidia.conf`
 and the nvidia-persistenced override if `install.sh` wrote them, refreshes every initramfs, runs
 `update-grub` (GRUB then boots Canonical's newest kernel) and deletes
-`/var/lib/n1x-kernel-ubuntu`. Before the purge it takes DKMS's NVIDIA builds for our kernels
-off (`dkms unbuild`), which the kernel's removal doesn't (see Updates). It warns if it removed
-the running kernel: reboot then. It also refuses a 7.3 install, as `install.sh` does.
+`/var/lib/n1x-kernel-ubuntu`. After the purge it takes off what is left of DKMS's NVIDIA builds
+for our kernels (`dkms unbuild`), which the kernel's removal doesn't always do (see Updates);
+`nvidia-dkms-620-open`'s own removal takes every build. DKMS unbuilds from its own tree, so
+that works with the kernel gone, and a purge that fails (another apt holding the dpkg lock, a
+package script failing) leaves our kernel with its NVIDIA driver. Then `--remove` stops, and
+says to run it again. apt may have removed `nvidia-dkms-620-open` before it failed. If an image
+of ours is then still in `/boot` without a DKMS build, `--remove` says so: until a re-run
+succeeds, boot Canonical's kernel from GRUB's Advanced options. It warns if it removed the
+running kernel: reboot then. It also refuses a 7.3 install, as `install.sh` does.
 
 ## Updates
 

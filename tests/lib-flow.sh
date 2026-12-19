@@ -5,8 +5,9 @@
 # FLOW_TOOLS (coreutils, git, dpkg-deb, compressors: run only on files under $FLOW). The host's
 # PATH is not on it, so a tool with neither is "command not found" (and logged), never the
 # host's: no test reaches the host's apt-get, dkms or update-grub, whatever the host has.
-# tests/t-flow-path.sh checks this; tests/run.sh traps any that gets through. The stand-ins
-# keep their state in files under $FLOW:
+# tests/t-flow-path.sh checks this, for each of tests/run.sh's HOST_TRAP; run.sh's trap covers
+# only the test files' own calls, outside flow_path. The stand-ins keep their state in files
+# under $FLOW:
 #   log            every call that would change the system (apt-get, dkms install/unbuild,
 #                  update-initramfs, update-grub, systemctl, grub-set-default, grub-reboot),
 #                  one line each, as called; grub.cfg-next: what update-grub writes;
@@ -15,6 +16,7 @@
 #   sim            what apt-get -s prints; dkms-status: dkms status's lines (bin/dkms.off:
 #                  no dkms on PATH, as `command -v dkms` sees it, until nvidia-dkms-*-open
 #                  is installed);
+#   boot/          /boot, as BOOT_ROOT: apt-get adds and removes vmlinuz-<release>;
 #   uname-r, arch  uname -r and dpkg --print-architecture; sb: mokutil --sb-state;
 #   modinfo/MODULE.FIELD   what modinfo -n (FIELD n) or -F FIELD prints for MODULE;
 #   fail-NAME      makes a call fail: fail-apt-install, fail-apt-purge, fail-sim,
@@ -76,8 +78,16 @@ flow_stubs() {
 			else
 				p=$a
 			fi
-			# Ubuntu's DKMS package brings dkms (rtx24 has none before).
+			# Ubuntu's DKMS package brings dkms (rtx24 has none before), and its prerm takes every
+			# build off (dkms remove --all). A kernel image brings /boot/vmlinuz; its removal
+			# hook (dkms kernel_prerm) takes off its builds under uname -m's architecture only.
 			[[ $verb != install || $p != nvidia-dkms-* || ! -e $FLOW/bin/dkms.off ]] || mv "$FLOW/bin/dkms.off" "$FLOW/bin/dkms"
+			if [[ $p == linux-image-* ]]; then
+				k=${p#linux-image-}
+				if [[ $verb == install ]]; then touch "$FLOW/boot/vmlinuz-$k"; else rm -f "$FLOW/boot/vmlinuz-$k"; fi
+				[[ $verb == install || ! -e $FLOW/bin/dkms ]] || sed -i "/^nvidia\/[^,]*, $k, aarch64:/d" "$FLOW/dkms-status"
+			fi
+			[[ $verb == install || $p != nvidia-dkms-* ]] || sed -i '/^nvidia\//d' "$FLOW/dkms-status"
 			grep -v " $p=" "$FLOW/dpkg-db" >"$FLOW/dpkg-db.n" || true
 			[[ $verb != install ]] || echo "ii $p=$v" >>"$FLOW/dpkg-db.n"
 			mv "$FLOW/dpkg-db.n" "$FLOW/dpkg-db"
@@ -204,14 +214,17 @@ flow_grub_cfg() { printf "menuentry 'Ubuntu' {\n\tlinux\t/boot/vmlinuz-%s root=x
 
 # flow_install ARGS...: install.sh's main, as root would run it, with the stand-ins and $FLOW's
 # files in place of the system's; prints its exit status. Its output: $FLOW/out and $FLOW/err.
+# The packaged nvidia-persistenced unit is $FLOW/unit (none unless a test puts one there), the
+# override $FLOW/override. With FLOW_REPO set, it reads FLOW_REPO/sources (another N1X_REVISION).
 flow_install() {
 	# shellcheck disable=SC2016 # expanded by the inner bash
 	env PATH="$(flow_path)" FLOW="$FLOW" DPKG_INFO="$FLOW/info" BOOT_ROOT="$FLOW/boot" PCI_ROOT="$FLOW/pci" \
 		DMI_PRODUCT="$FLOW/dmi" SB_EFIVAR="$FLOW/no-efivar" LEGACY_STATE="$FLOW/state" LEGACY_PIN="$FLOW/legacy-pin" \
 		NVIDIA_DKMS_CONF="$FLOW/dkms/nvidia.conf" EARLY_DRACUT="$FLOW/dracut/50-i2c-hid-early.conf" \
-		PERSISTENCED_UNIT="$FLOW/no-unit" PERSISTENCED_OVERRIDE="$FLOW/override" \
+		PERSISTENCED_UNIT="$FLOW/unit" PERSISTENCED_OVERRIDE="$FLOW/override" \
 		bash -c '. scripts/install.sh
 			require_root() { :; }
+			[[ -z ${FLOW_REPO-} ]] || REPO=$FLOW_REPO
 			STATE=$FLOW/state GRUB_FILE=$FLOW/grub GRUB_DROPINS=$FLOW/grub.d GRUB_CFG=$FLOW/grub.cfg
 			OS_RELEASE=$FLOW/os-release
 			main "$@"' _ "$@" >"$FLOW/out" 2>"$FLOW/err"
@@ -220,6 +233,13 @@ flow_install() {
 
 # flow_err: install.sh's ERROR line(s), $FLOW shown as F.
 flow_err() { grep '^ERROR' "$FLOW/err" | sed "s|$FLOW|F|g"; }
+
+# flow_boot: the kernel images in $FLOW/boot, space-separated, or "none".
+flow_boot() {
+	local f out=()
+	for f in "$FLOW"/boot/vmlinuz-*; do [[ ! -e $f ]] || out+=("${f##*/}"); done
+	echo "${out[*]:-none}"
+}
 
 # flow_ours: what of install.sh's own files exist: the record, the DKMS setting.
 flow_ours() {

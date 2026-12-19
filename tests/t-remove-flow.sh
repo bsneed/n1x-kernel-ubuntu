@@ -17,9 +17,13 @@ if command -v dpkg-deb >/dev/null; then
 	db() { cut -d' ' -f2 "$FLOW/dpkg-db" | cut -d= -f1 | paste -sd' '; } # db: the packages dpkg has
 
 	installed
-	eq "remove: simulates the purge, unbuilds DKMS's nvidia for ours, purges, refreshes, updates GRUB" \
-		"0|apt-get -s -q purge $OURS nvidia-dkms-620-open|dkms unbuild -m nvidia -v 620.85.02 -k $R -a aarch64|$APTI purge $OURS nvidia-dkms-620-open|update-initramfs -u -k all|update-grub" \
+	# The kernel's removal hook and nvidia-dkms-620-open's prerm take DKMS's builds off, so there is
+	# nothing left to unbuild.
+	eq "remove: simulates the purge, purges, refreshes, updates GRUB" \
+		"0|apt-get -s -q purge $OURS nvidia-dkms-620-open|$APTI purge $OURS nvidia-dkms-620-open|update-initramfs -u -k all|update-grub" \
 		"$(flow_install --remove)|$(flow_log)"
+	eq "remove: DKMS has no build left, and our kernel's image is gone" "|none" \
+		"$(cat "$FLOW/dkms-status")|$(flow_boot)"
 	eq "remove: Canonical's kernel and the NVIDIA user space stay" \
 		"nvidia-kernel-common-620 nvidia-utils-620 linux-image-7.0.0-2027-nvidia-bos" "$(db)"
 	eq "remove: its record and the DKMS setting are gone" "none|no state" \
@@ -38,6 +42,12 @@ if command -v dpkg-deb >/dev/null; then
 	installed && rm "$FLOW/state/installed-by-install.sh"
 	eq "remove: without the record, the DKMS package stays" "0|apt-get -s -q purge $OURS|1" \
 		"$(flow_install --remove)|$(flow_log | cut -d'|' -f1)|$(grep -c ' nvidia-dkms-620-open=' "$FLOW/dpkg-db")"
+	# With the DKMS package staying, a build under dpkg's arch (nvidia-dkms's postinst made it), which
+	# the kernel's removal hook doesn't find, is unbuilt after the purge.
+	installed && rm "$FLOW/state/installed-by-install.sh" && echo "nvidia/620.85.02, $R, arm64: installed" >>"$FLOW/dkms-status"
+	eq "remove: purges, then unbuilds the build the kernel's hook left" \
+		"0|apt-get -s -q purge $OURS|$APTI purge $OURS|dkms unbuild -m nvidia -v 620.85.02 -k $R -a arm64|update-initramfs -u -k all|update-grub|" \
+		"$(flow_install --remove)|$(flow_log)|$(cat "$FLOW/dkms-status")"
 	# A record that names something else is not taken for one: only nvidia-dkms-<branch>-open.
 	for rec in nvidia-dkms-620 nvidia-dkms-620-open-x 'nvidia-dkms-620-open linux-image-7.0.0-2027-nvidia-bos' nvidia-driver-620-open; do
 		installed && printf '%s\n' "$rec" >"$FLOW/state/installed-by-install.sh"
@@ -57,9 +67,15 @@ if command -v dpkg-deb >/dev/null; then
 		"1|apt-get -s -q purge $OURS nvidia-dkms-620-open|record:nvidia-dkms-620-open nvidia.conf |1" \
 		"$(flow_install --remove)|$(flow_log)|$(flow_ours)|$(flow_err | grep -c "^ERROR: apt would also remove linux-image-7.0.0-2027-nvidia-bos; stopping: nothing was changed$")"
 	installed && touch "$FLOW/fail-apt-purge"
-	eq "remove: a failed purge stops it, and the record stays" "1|update-initramfs|record:nvidia-dkms-620-open nvidia.conf " \
-		"$(flow_install --remove)|$(flow_log | grep -c update-initramfs | sed 's/^0$/update-initramfs/;s/^[1-9]$/refreshed/')|$(flow_ours)"
-	eq "remove: says so" "ERROR: purging $OURS nvidia-dkms-620-open failed (see above); fix that and run --remove again" "$(flow_err)"
+	eq "remove: a failed purge stops it, and the record stays" "1|apt-get -s -q purge $OURS nvidia-dkms-620-open|$APTI purge $OURS nvidia-dkms-620-open|record:nvidia-dkms-620-open nvidia.conf " \
+		"$(flow_install --remove)|$(flow_log)|$(flow_ours)"
+	eq "remove: a failed purge leaves our kernel its NVIDIA driver" "nvidia/620.85.02, $R, aarch64: installed|ii" \
+		"$(cat "$FLOW/dkms-status")|$(grep " linux-image-$R=" "$FLOW/dpkg-db" | cut -d' ' -f1)"
+	eq "remove: says so, and nothing else" "ERROR: purging $OURS nvidia-dkms-620-open failed (see above); fix that and run --remove again" "$(sed "s|$FLOW|F|g" "$FLOW/err" | grep -e ^ERROR -e ^WARNING)"
+	# apt may remove nvidia-dkms-620-open (its prerm takes every build) before it fails on ours.
+	installed && touch "$FLOW/fail-apt-purge" && : >"$FLOW/dkms-status"
+	eq "remove: a failed purge that left our kernel without a driver says not to boot it" "1|1" \
+		"$(flow_install --remove)|$(grep -c "^WARNING: $R is still installed, and DKMS has no NVIDIA driver for it any more, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Until this succeeds, boot Canonical's kernel from GRUB's Advanced options$" "$FLOW/err")"
 	installed && touch "$FLOW/fail-update-grub"
 	eq "remove: a failed update-grub stops it before the record goes" "1|record:nvidia-dkms-620-open " "$(flow_install --remove)|$(flow_ours)"
 	installed && touch "$FLOW/legacy-pin"

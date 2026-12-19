@@ -5,8 +5,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # literal install.sh and apt text in single quotes
 . scripts/lib-steps.sh
-RELEASE=7.0.0-2027.28-n1x1 TMP=$T/steps-tmp APT=(apt-get -y)
-mkdir -p "$TMP"
+RELEASE=7.0.0-2027.28-n1x1 TMP=$T/steps-tmp APT=(apt-get -y) BOOT_ROOT=$T/steps-boot
+mkdir -p "$TMP" "$BOOT_ROOT"
 : >"$T/steps-log"
 steps() { : >"$T/steps-log"; ("$@") >"$T/steps-out" 2>"$T/steps-err"; echo "$?|$(paste -sd'|' "$T/steps-log")"; }
 
@@ -85,7 +85,15 @@ printf 'nvidia/%s, %s, arm64: installed\n' "$V" "$RELEASE" >"$T/steps-dkms"
 eq "nvidia: a module modprobe wouldn't take from DKMS fails" "1" "$(MODPATH=kernel/nvidia-620-open steps nvidia_for_release "$V" | cut -d'|' -f1)"
 eq "nvidia: ... and says which" "WARNING: modinfo -k $RELEASE nvidia finds /lib/modules/$RELEASE/kernel/nvidia-620-open/nvidia.ko.zst, not DKMS's module" "$(cat "$T/steps-err")"
 
-# --- DKMS's builds for our kernels, before they are purged --------------------------------------
+# --- what DKMS has installed for a kernel -------------------------------------------------------
+printf '%s\nnvidia/%s, %s, arm64: built\nnvidia/620.73.04, 7.0.0-2027.28-n1x2, aarch64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
+eq "installed: only built is not installed" 1 "$(nvidia_dkms_installed "$RELEASE"; echo $?)"
+eq "installed: any version" 0 "$(nvidia_dkms_installed 7.0.0-2027.28-n1x2; echo $?)"
+eq "installed: that version" 0 "$(nvidia_dkms_installed 7.0.0-2027.28-n1x2 620.73.04; echo $?)"
+eq "installed: another version" 1 "$(nvidia_dkms_installed 7.0.0-2027.28-n1x2 "$V"; echo $?)"
+eq "installed: a kernel DKMS doesn't know" 1 "$(nvidia_dkms_installed 7.0.0-2027.28-n1x3; echo $?)"
+
+# --- DKMS's builds for our kernels, after they are purged ---------------------------------------
 printf '%s\nnvidia/%s, %s, arm64: installed\nnvidia/%s, %s, aarch64: installed\nnvidia/%s, 7.0.0-2027.28-n1x2, arm64: installed\n' \
 	"$CAN" "$V" "$RELEASE" "$V" "$RELEASE" "$V" >"$T/steps-dkms"
 eq "unbuild: every build for the kernel, with its own arch" "0|dkms status -m nvidia|dkms unbuild -m nvidia -v $V -k $RELEASE -a arm64|dkms unbuild -m nvidia -v $V -k $RELEASE -a aarch64" \
@@ -101,19 +109,36 @@ eq "unbuild: a failure warns and goes on" "0|WARNING: dkms unbuild -m nvidia -v 
 	"$(steps nvidia_dkms_unbuild "$RELEASE" | cut -d'|' -f1)|$(cat "$T/steps-err")"
 rm -f "$T/steps-dkms-broken"
 
-# --- taking our kernel off again ----------------------------------------------------------------
+# --- purging our kernels, then their builds; taking our kernel off again -----------------------
 printf '%s\nnvidia/%s, %s, arm64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
-eq "rollback: unbuilds DKMS's nvidia for it, then purges what it is given" \
-	"0|dkms status -m nvidia|dkms unbuild -m nvidia -v $V -k $RELEASE -a arm64|apt-get -y purge linux-image-$RELEASE linux-headers-$RELEASE" \
+eq "purge: purges what it is given, then unbuilds DKMS's nvidia for the kernels" \
+	"0|apt-get -y purge linux-image-$RELEASE nvidia-dkms-620-open|dkms status -m nvidia|dkms unbuild -m nvidia -v $V -k $RELEASE -a arm64" \
+	"$(steps purge_kernels "$RELEASE" -- "linux-image-$RELEASE" nvidia-dkms-620-open)"
+eq "purge: no kernels, only packages" "0|apt-get -y purge nvidia-dkms-620-open" "$(steps purge_kernels -- nvidia-dkms-620-open)"
+printf '%s\nnvidia/%s, %s, arm64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
+touch "$T/steps-apt-fails" "$BOOT_ROOT/vmlinuz-$RELEASE"
+eq "purge fails: fails, and leaves the build (the kernel still has its driver)" "1|apt-get -y purge linux-image-$RELEASE|dkms status -m nvidia||nvidia/$V, $RELEASE, arm64: installed" \
+	"$(steps purge_kernels "$RELEASE" -- "linux-image-$RELEASE")|$(cat "$T/steps-err")|$(grep -F "$RELEASE" "$T/steps-dkms")"
+MISSING="WARNING: $RELEASE is still installed, and DKMS has no NVIDIA driver for it any more, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Until this succeeds, boot Canonical's kernel from GRUB's Advanced options"
+printf '%s\nnvidia/%s, %s, arm64: built\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
+eq "purge fails, the kernel's still there without a driver: says not to boot it" "1|$MISSING" \
+	"$(steps purge_kernels "$RELEASE" 7.0.0-2027.28-n1x2 -- "linux-image-$RELEASE" | cut -d'|' -f1)|$(cat "$T/steps-err")"
+rm "$BOOT_ROOT/vmlinuz-$RELEASE"
+eq "purge fails, the kernel's gone: nothing to warn of" "1|" "$(steps purge_kernels "$RELEASE" -- "linux-image-$RELEASE" | cut -d'|' -f1)|$(cat "$T/steps-err")"
+rm -f "$T/steps-apt-fails"
+printf '%s\nnvidia/%s, %s, arm64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
+eq "rollback: purges what it is given, then unbuilds DKMS's nvidia for it" \
+	"0|apt-get -y purge linux-image-$RELEASE linux-headers-$RELEASE|dkms status -m nvidia|dkms unbuild -m nvidia -v $V -k $RELEASE -a arm64" \
 	"$(steps install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE")"
 eq "rollback: warns" "WARNING: taking linux-image-$RELEASE linux-headers-$RELEASE off again, so GRUB boots the kernel it booted before" "$(cat "$T/steps-err")"
 eq "rollback: Canonical's kernel's build stays" "$CAN" "$(cat "$T/steps-dkms")"
+printf '%s\nnvidia/%s, %s, arm64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
 touch "$T/steps-apt-fails"
-eq "rollback: a failed purge says what to do" "1|1" \
-	"$(steps install_rollback "linux-image-$RELEASE" | cut -d'|' -f1)|$(grep -c "^ERROR: purging linux-image-$RELEASE failed too (see above), so GRUB may boot $RELEASE without an NVIDIA driver; boot another kernel from GRUB's Advanced options and run sudo bash scripts/install.sh --remove" "$T/steps-err")"
+eq "rollback: a failed purge says what to do, and leaves the build" "1|1|nvidia/$V, $RELEASE, arm64: installed" \
+	"$(steps install_rollback "linux-image-$RELEASE" | cut -d'|' -f1)|$(grep -c "^ERROR: purging linux-image-$RELEASE failed too (see above), so GRUB may boot $RELEASE without an NVIDIA driver; boot another kernel from GRUB's Advanced options and run sudo bash scripts/install.sh --remove" "$T/steps-err")|$(grep -F "$RELEASE" "$T/steps-dkms")"
 rm -f "$T/steps-apt-fails"
 unset -f apt-get dkms modinfo
-unset V CAN
+unset V CAN MISSING
 
 # --- what GRUB boots, after update-grub ---------------------------------------------------------
 GRUB_FILE=$T/steps-grub GRUB_DROPINS=$T/steps-grub.d GRUB_CFG=$T/steps-grub.cfg

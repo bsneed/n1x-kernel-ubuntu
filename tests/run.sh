@@ -40,9 +40,12 @@ skip() { # skip NAME REASON: a test that cannot run here, counted and reported
 	printf 'SKIP %s: %s\n' "$1" "$2"
 }
 
-# The host tools that change the system. The flow tests (t-*-flow.sh) run the scripts with
-# stand-ins and must never reach one of these on the host: while they run, a logging fake of
-# each is last on PATH, after the host's, and any call to one fails the run.
+# The host tools that change the system. The flow tests (t-*-flow.sh) must never reach one of
+# these on the host. The scripts they test run on lib-flow.sh's closed flow_path, which has no
+# host directory; t-flow-path.sh's "the system's tools are stand-ins" checks that each of these
+# resolves there to a stand-in or to nothing, whatever the host has: that is the guard for the
+# scripts. This trap guards the test files' own code, outside flow_path: while they run, a
+# logging fake of each is first on PATH, before the host's, and any call to one fails the run.
 HOST_TRAP='apt apt-get dpkg dkms update-grub grub-mkconfig grub-set-default grub-reboot grub-install
 	update-initramfs dracut systemctl mokutil modprobe depmod insmod rmmod kmod reboot shutdown
 	poweroff efibootmgr sudo'
@@ -54,7 +57,7 @@ done
 
 for t in tests/t-*.sh; do
 	hostpath=$PATH
-	[[ $t != *-flow.sh ]] || PATH=$PATH:$T/trap
+	[[ $t != *-flow.sh ]] || PATH=$T/trap:$PATH
 	# shellcheck source=/dev/null
 	. "$t"
 	PATH=$hostpath

@@ -2,7 +2,9 @@
 # Tests of the PATH the flow tests run the scripts with (tests/lib-flow.sh's flow_path): a host
 # tool that changes the system (tests/run.sh's HOST_TRAP) is a stand-in there or not found,
 # never the host's, whatever the host has installed. Without dkms's stand-in, dkms is absent,
-# as install.sh sees it on rtx24 before nvidia-dkms-620-open is installed.
+# as install.sh sees it on rtx24 before nvidia-dkms-620-open is installed. "the system's tools
+# are stand-ins" is what keeps the scripts under test off the host's tools; run.sh's trap only
+# catches the test files' own calls.
 # Sourced by tests/run.sh, which defines eq, fails, skip, $T and HOST_TRAP.
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # expanded by the inner bash

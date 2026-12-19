@@ -144,10 +144,10 @@ do_remove() {
 			running=1
 			warn "removing the running kernel $(uname -r): reboot afterwards"
 		fi
-		# shellcheck disable=SC2046 # release names have no spaces
-		nvidia_dkms_unbuild $(printf '%s\n' "${kpkgs[@]}" | sed -n 's/^linux-image-//p')
 		msg "Purging ${purge[*]}"
-		"${APT[@]}" purge "${purge[@]}" || die "purging ${purge[*]} failed (see above); fix that and run --remove again"
+		# shellcheck disable=SC2046 # release names have no spaces
+		purge_kernels $(printf '%s\n' "${kpkgs[@]}" | sed -n 's/^linux-image-//p') -- "${purge[@]}" ||
+			die "purging ${purge[*]} failed (see above); fix that and run --remove again"
 	fi
 	nvidia_dkms_conf_drop
 	early_load_drop
