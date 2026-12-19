@@ -66,7 +66,7 @@ do_install() {
 	[[ $(. /etc/os-release && echo "$VERSION_ID") == 26.04 ]] || die "Ubuntu 26.04 only"
 	n1x_gpu >/dev/null || die "no RTX Spark N1X GPU (10de:2e03, 2e06 or 2e13): this is for N1x laptops only"
 	is_proart_p16 ||
-		warn "tested on the ASUS ProArt P16 H7607BA only; this is $(cat /sys/class/dmi/id/product_name 2>/dev/null)"
+		warn "tested on the ASUS ProArt P16 H7607BA only; this is $(cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")"
 	! secure_boot_enabled || die "Secure Boot is on. This kernel is signed with a throwaway build" \
 		"key that the firmware and shim don't trust, so it would not boot. Turn Secure Boot off" \
 		"in the firmware setup (or sign the kernel and modules with a key of your own, enrolled" \

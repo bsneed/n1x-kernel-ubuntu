@@ -123,5 +123,9 @@ eq "remove: simulates the purge first" yes "$(before remove 'apt_simulate remove
 eq "remove: the DKMS setting goes after the purge" yes "$(before remove '"${APT[@]}" purge' nvidia_dkms_conf_drop)"
 eq "remove: Ubuntu's DKMS package only when install.sh installed it" 1 "$(body remove | grep -c 'if \[\[ -f $STATE/installed-by-install.sh \]\]; then')"
 eq "install: records that it installed it" 1 "$(body install | grep -c 'if \[\[ -z $have \]\]; then echo "$NV_DKMS" >"$STATE/installed-by-install.sh"; fi')"
+# The machine check reads the file is_proart_p16 reads, and names something when it can't.
+eq "install: names the machine from DMI_PRODUCT" "ok|ProArt P16 H7607BA|a machine without $T/no-dmi" \
+	"$(body install | grep -c '^warn "tested on the ASUS ProArt P16 H7607BA only; this is $(cat "$DMI_PRODUCT" 2>/dev/null' | sed 's/^1$/ok/')|$(printf 'ProArt P16 H7607BA\n' >"$T/dmi"; DMI_PRODUCT=$T/dmi; cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")|$(DMI_PRODUCT=$T/no-dmi; cat "$DMI_PRODUCT" 2>/dev/null || echo "a machine without $DMI_PRODUCT")"
+eq "install: reads no DMI file itself" 0 "$(grep -c /sys/class/dmi scripts/install.sh)"
 unset -f body line_of before steps
 unset RELEASE TMP APT
