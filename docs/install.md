@@ -26,26 +26,39 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
 620 package of another version than the installed user space. Then it:
 
 1. Installs the kernel and headers packages.
-2. Installs Ubuntu's `nvidia-dkms-620-open` at exactly the version of the NVIDIA 620 user space
-   that is installed (`nvidia-kernel-common-620`'s; every installed 620 package must have that
-   version, or it stops and says which don't), unless it is installed already. DKMS builds the
-   NVIDIA modules for our kernel from it. It doesn't pin anything: when Ubuntu updates NVIDIA,
-   `apt full-upgrade` updates `nvidia-dkms-620-open` with the rest and DKMS rebuilds.
-   Before that it writes `/etc/dkms/nvidia.conf`, which DKMS reads after the module's own
-   `dkms.conf`: `BUILD_EXCLUSIVE_KERNEL` limits the `nvidia` DKMS module to n1x kernels
-   (`X.Y.Z-ABI.UPLOAD-n1xN`). Without it, `nvidia-dkms-620-open` builds for every kernel with
-   headers, Canonical's too: there that is a wasted build while the versions match (DKMS keeps
-   Canonical's prebuilt `linux-modules-nvidia-620-open-*` module of the same version), and once
-   DKMS's version is newer than Canonical's prebuilt modules, DKMS moves Canonical's module
-   aside and installs its own under `updates/dkms`, which takes precedence. With the file,
-   DKMS skips Canonical's kernels and they keep their prebuilt modules. If someone else wrote
-   that file, `install.sh` stops. If DKMS already has the NVIDIA driver for a Canonical kernel
-   (from before), it says so and leaves it.
-3. Checks that DKMS built and installed the NVIDIA driver for our kernel (and builds it if the
-   package hooks didn't), as `modinfo` sees it, under `updates/dkms`. DKMS knows the module by
-   the upstream version (`nvidia/620.85.02`). If the apt transaction or that build fails, it
-   purges the kernel packages it just installed, so GRUB doesn't boot a kernel without a
-   display driver, then takes off what DKMS built for it, and stops.
+2. Installs our `n1x-nvidia-dkms-620-open` (NVIDIA's open modules with `patches/nvidia/0009`)
+   and Ubuntu's `nvidia-dkms-620-open` at exactly the version of the NVIDIA 620 user space that
+   is installed (`nvidia-kernel-common-620`'s; every installed 620 package must have that
+   version, or it stops and says which don't; another version's `nvidia-firmware-620-*`, which
+   an update leaves behind until `apt autoremove`, doesn't count), unless Ubuntu's is installed
+   already. Both are DKMS module `nvidia`, ours as `nvidia/620.85.02-n1x1`, Ubuntu's as
+   `nvidia/620.85.02`. Nothing is pinned, held or blocked: when Ubuntu updates NVIDIA,
+   `apt full-upgrade` updates `nvidia-dkms-620-open` with the rest, as without us.
+   Ours builds only for n1x kernels, on arm64, while `nvidia-kernel-common-620` is installed at
+   the version it was built for: its `dkms.conf` asks dpkg (and if that fails, or the versions
+   differ, it excludes itself, so Ubuntu's stays eligible). If the user space is another version
+   already (Ubuntu updated NVIDIA after our package was built), `install.sh` warns that 0009 is
+   not applied, installs Ubuntu's alone, and goes on as before; rebuild ours
+   ([rebase.md](rebase.md#nvidia-a-new-user-space)).
+   Before the apt transaction it writes `/etc/dkms/nvidia.conf`, which DKMS reads after a
+   module's own `dkms.conf`. For Ubuntu's module (not ours) `BUILD_EXCLUSIVE_KERNEL` limits it to
+   n1x kernels (`X.Y.Z-ABI.UPLOAD-n1xN`), and to none while our package's source for that same
+   version is in `/usr/src`. Without the first, `nvidia-dkms-620-open` builds for every kernel
+   with headers, Canonical's too: there that is a wasted build while the versions match (DKMS
+   keeps Canonical's prebuilt `linux-modules-nvidia-620-open-*` module of the same version), and
+   once DKMS's version is newer than Canonical's prebuilt modules, DKMS moves Canonical's module
+   aside and installs its own under `updates/dkms`, which takes precedence. Without the second,
+   a reinstall of `nvidia-dkms-620-open` would build over ours. If someone else wrote that file,
+   `install.sh` stops. If DKMS already has the NVIDIA driver for a Canonical kernel (from
+   before), it says so and leaves it.
+3. Has our package's kernel hook (`/usr/share/kernel/postinst.d/dkms-n1x-nvidia`, which runs
+   after DKMS's own for every kernel installed, with `install.sh` or without) build ours for our
+   kernel: if ours builds, it takes every other `nvidia` build off that kernel and installs ours;
+   if ours excludes itself, it installs Ubuntu's newest instead. Then it checks that DKMS
+   installed the driver it expects for our kernel, as `modinfo` sees it, under `updates/dkms`.
+   If the apt transaction or that build fails, it purges the kernel packages it just installed,
+   so GRUB doesn't boot a kernel without a display driver, then takes off what DKMS built for it,
+   and stops.
 4. On the ProArt P16, deletes `/etc/dracut.conf.d/50-i2c-hid-early.conf` if `install.sh` wrote
    it (the unreleased kernels 7.3.0-n1x3 and n1x4 loaded i2c-hid early from the initramfs); the
    probe retry in `patches/ubuntu/0002` replaces it
@@ -75,6 +88,11 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
 It records in `/var/lib/n1x-kernel-ubuntu/installed-by-install.sh` that it installed
 `nvidia-dkms-620-open`, so that `--remove` takes away only what it added.
 
+`scripts/check.sh` says which driver our running kernel has: `OK NVIDIA 620.85.02 with
+patches/nvidia/0009` while ours applies, a WARN naming the two versions and docs/rebase.md once
+the user space has moved on, and a FAIL if ours matches the user space but DKMS has another
+build active for the kernel (run `install.sh` again).
+
 ## GRUB
 
 `install.sh` doesn't change GRUB's settings. With Ubuntu's `GRUB_DEFAULT=0` GRUB boots its
@@ -103,7 +121,7 @@ own kernel. `tests/t-grub-order.sh` checks this with GRUB's own sort.
 ## What --remove does
 
 It purges every n1x kernel package (`linux-image/headers-*-n1x*`, a 7.3 one left behind
-included) and `nvidia-dkms-620-open` if `install.sh` installed it, in one apt transaction that
+included), `n1x-nvidia-dkms-620-open`, and `nvidia-dkms-620-open` if `install.sh` installed it, in one apt transaction that
 it simulates first: it stops if apt would remove anything else or install anything, so
 Canonical's kernel, its prebuilt NVIDIA modules (which also provide `nvidia-dkms-620-open` to
 `nvidia-driver-620-open`) and its metapackages stay. Then it deletes `/etc/dkms/nvidia.conf`
@@ -126,7 +144,10 @@ running kernel: reboot then. It also refuses a 7.3 install, as `install.sh` does
   `apt full-upgrade` never removes ours (they were installed from files, so no metapackage
   depends on them, and `apt autoremove` keeps them).
 - **NVIDIA**: Ubuntu updates `nvidia-dkms-620-open` together with the user space, and DKMS
-  rebuilds the modules for our kernel. Run `install.sh` again after an NVIDIA update. It keeps
+  builds the new version for our kernel, as ours (for the old version) now excludes itself and
+  the fence lets Ubuntu's through: our kernel boots with a driver that matches the user space,
+  without 0009. `check.sh` warns until ours is rebuilt on the new version
+  ([rebase.md](rebase.md#nvidia-a-new-user-space)) and installed. Run `install.sh` again after an NVIDIA update. It keeps
   the nvidia-persistenced override in step, and it refreshes every initramfs, ours included
   (`update-initramfs -u -k all`), which the update itself may not do: a plain `update-initramfs
   -u` (the trigger's) regenerates only the newest kernel's by default, which is Canonical's once
@@ -142,5 +163,11 @@ running kernel: reboot then. It also refuses a 7.3 install, as `install.sh` does
   3.2.2's `kernel_prerm` looks for it under `uname -m`'s architecture (`aarch64`), which finds
   a build the kernel's own DKMS hook made, but not one `nvidia-dkms`'s postinst made, under
   dpkg's (`arm64`); that one stays in `dkms status` and `/lib/modules/<release>/updates/dkms`.
-  After the purge, take it off, with the architecture `dkms status` shows:
-  `sudo dkms unbuild nvidia/620.85.02 -k 7.0.0-2027.28-n1x1 -a arm64` (`--remove` does this).
+  Ours (`nvidia/620.85.02-n1x1`) is built under `arm64` too. After the purge, take what is
+  left off, with the version and architecture `dkms status` shows:
+  `sudo dkms unbuild nvidia/620.85.02-n1x1 -k 7.0.0-2027.28-n1x1 -a arm64` (`--remove` does
+  this).
+- **Our NVIDIA package alone**: `sudo apt purge n1x-nvidia-dkms-620-open` takes its builds off
+  every kernel and hands each n1x kernel that is left without one to Ubuntu's
+  `nvidia-dkms-620-open` at the user space's version (DKMS builds it there), so our kernel keeps
+  a driver, without 0009.

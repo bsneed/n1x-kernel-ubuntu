@@ -1,20 +1,22 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# n1x-kernel-ubuntu - build the nvidia-n1x-dkms-<branch>-open .deb
+# n1x-kernel-ubuntu - build the n1x-nvidia-dkms-<branch>-open .deb
 #
-# Why: Omarchy's NVIDIA N1x fixes (patches/nvidia) change nvkms and the DisplayPort library,
-# which Ubuntu's nvidia-dkms-*-open package only ships as NVIDIA's prebuilt object files. This
-# packages NVIDIA's full open-gpu-kernel-modules source with those patches as a DKMS module
-# (nvidia-dkms/), which stands in for Ubuntu's nvidia-dkms-<branch>-open next to Ubuntu's own
-# NVIDIA user space of the same version. With --test-kernel it also builds the modules once
-# against a built kernel tree, so a patch or kernel API break fails the build here.
-# Parked: scripts/build.sh no longer runs it, and install.sh installs Ubuntu's
-# nvidia-dkms-<branch>-open instead (the NVIDIA_* keys in ./sources say which version this was).
-# Remove: rm build/nvidia-n1x-dkms-*.deb
-# Run with: bash scripts/nvidia-dkms.sh --tarball FILE --out DIR [--jobs N] [--test-kernel KSRC]
+# Why: patches/nvidia/0009 (USB-C outputs reported as DisplayPort) is not in Ubuntu's
+# nvidia-dkms-<branch>-open. This packages NVIDIA's open kernel modules (NVIDIA's full source
+# tarball, NVIDIA_* in ./sources) with patches/nvidia/*.patch as DKMS module "nvidia", version
+# <NVIDIA_VERSION>-n1x<NVIDIA_N1X_REVISION>, which builds for n1x kernels only and only while
+# Ubuntu's NVIDIA user space is at NVIDIA_VERSION (nvidia-dkms/dkms.conf). patches/nvidia/later
+# is not applied. scripts/build.sh runs this. With --test-kernel it also builds the modules once
+# against a kernel's headers, so a patch or kernel API break fails the build here.
+# Output: DIR/n1x-nvidia-dkms-<branch>-open_<version>_arm64.deb. With SOURCE_DATE_EPOCH set
+# (build.sh sets it from the commit), the same checkout makes the same file.
+# Remove: rm DIR/n1x-nvidia-dkms-*.deb
+# Run with: bash scripts/nvidia-dkms.sh --tarball FILE --out DIR [--jobs N] [--test-kernel HEADERS]
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/lib-build.sh"
+. "$(dirname "$0")/lib-nvidia.sh"
 
 TARBALL='' OUTDIR='' JOBS=$(nproc) TEST_KERNEL=''
 while [[ $# -gt 0 ]]; do
@@ -26,56 +28,64 @@ while [[ $# -gt 0 ]]; do
 	*) die "unknown option $1" ;;
 	esac
 done
-[[ -f $TARBALL && -d $OUTDIR ]] || die "usage: $0 --tarball FILE --out DIR [--test-kernel KSRC]"
+[[ -f $TARBALL && -d $OUTDIR ]] || die "usage: $0 --tarball FILE --out DIR [--test-kernel HEADERS]"
 load_sources
-for key in NVIDIA_VERSION NVIDIA_SHA256 NVIDIA_N1X_REVISION; do
-	[[ -n ${!key:-} ]] || die "$REPO/sources does not set $key"
-done
+[[ ${NVIDIA_VERSION%%.*} == "$NVIDIA_BRANCH" ]] || die "NVIDIA_VERSION $NVIDIA_VERSION is not of NVIDIA_BRANCH $NVIDIA_BRANCH"
+[[ $NVIDIA_N1X_REVISION =~ ^[1-9][0-9]*$ ]] || die "unsupported NVIDIA_N1X_REVISION '$NVIDIA_N1X_REVISION' (want a positive integer)"
 verify_sha256 "$TARBALL" "$NVIDIA_SHA256"
 COMMIT=$(source_commit) || die "build from a git checkout of n1x-kernel-ubuntu (the package records its commit)"
 
-BRANCH=${NVIDIA_VERSION%%.*}
-NAME=nvidia-n1x
-PKG=nvidia-n1x-dkms-$BRANCH-open
+BRANCH=$NVIDIA_BRANCH
+PKG=$(n1x_nvidia_pkg "$BRANCH")
 DEB_VERSION=$NVIDIA_VERSION-n1x$NVIDIA_N1X_REVISION
 WORK=$OUTDIR/nvidia-dkms
-TREE=$WORK/root/usr/src/$NAME-$NVIDIA_VERSION
+TREE=$WORK/root/usr/src/nvidia-$DEB_VERSION
+DOC=$WORK/root/usr/share/doc/$PKG
 
 msg "Preparing $PKG $DEB_VERSION"
 rm -rf "$WORK"
-mkdir -p "$WORK/root/usr/src" "$WORK/root/DEBIAN" "$WORK/root/usr/share/doc/$PKG"
+mkdir -p "$WORK/root/usr/src" "$WORK/root/DEBIAN" "$DOC/patches" "$WORK/root/usr/share/kernel/postinst.d"
 tar -C "$WORK/root/usr/src" -xf "$TARBALL"
 mv "$WORK/root/usr/src/NVIDIA-kernel-module-source-$NVIDIA_VERSION" "$TREE"
-for p in "$REPO"/patches/nvidia/*.patch; do
-	apply_patch "$TREE" "$p" || die "NVIDIA patch ${p##*/} failed (already applied upstream, or no longer fits)"
-done
+apply_patch_dir "$TREE" "$REPO/patches/nvidia" || die "a patches/nvidia patch failed (see above)"
 
-# For reproducible builds, as Arch's and Omarchy's nvidia-open-dkms do.
-sed -i -e 's/^  HOSTNAME.*/  HOSTNAME = echo n1x-kernel-ubuntu/' \
-	-e 's/^WHOAMI.*/WHOAMI = echo n1x-kernel-ubuntu/' \
-	-e 's/^DATE.*/DATE = date -r version.mk/' "$TREE/utils.mk"
+# The modules embed who built them, where and when ("nvidia id: ... (user@host) date"); this
+# makes it n1x-kernel-ubuntu and the commit's time (SOURCE_DATE_EPOCH, from build.sh), or else
+# the tarball's, wherever DKMS builds them.
+for v in DATE NV_BUILD_USER NV_BUILD_HOST; do
+	grep -q "^$v " "$TREE/utils.mk" || die "$TREE/utils.mk has no $v line to pin"
+done
+WHEN=$(LC_ALL=C date -u -d "@${SOURCE_DATE_EPOCH:-$(stat -c %Y "$TREE/version.mk")}")
+sed -i -e "s|^DATE .*|DATE = echo '$WHEN'|" -e 's|^NV_BUILD_USER .*|NV_BUILD_USER = n1x-kernel-ubuntu|' \
+	-e 's|^NV_BUILD_HOST .*|NV_BUILD_HOST = n1x-kernel-ubuntu|' "$TREE/utils.mk"
 
 dkms_subst "$REPO/nvidia-dkms/dkms.conf" >"$TREE/dkms.conf"
 mkdir -p "$TREE/patches"
 cp "$REPO"/nvidia-dkms/patches/*.patch "$TREE/patches/"
-cp "$REPO"/patches/nvidia/*.patch "$TREE/patches/" # for reference; already applied
-cp "$TREE/COPYING" "$WORK/root/usr/share/doc/$PKG/copyright"
-printf 'https://github.com/bsneed/n1x-kernel-ubuntu commit %s\n' "$COMMIT" >"$WORK/root/usr/share/doc/$PKG/SOURCE"
+dkms_subst "$REPO/nvidia-dkms/kernel-postinst" >"$WORK/root/usr/share/kernel/postinst.d/dkms-n1x-nvidia"
+chmod 755 "$WORK/root/usr/share/kernel/postinst.d/dkms-n1x-nvidia"
+cp "$REPO"/patches/nvidia/*.patch "$DOC/patches/" # what the source has applied
+cp "$TREE/COPYING" "$DOC/copyright"
+printf 'https://github.com/bsneed/n1x-kernel-ubuntu commit %s\n' "$COMMIT" >"$DOC/SOURCE"
 
 if [[ -n $TEST_KERNEL ]]; then
 	msg "Test-building the NVIDIA modules against $TEST_KERNEL"
 	rm -rf "$WORK/test"
 	cp -a "$TREE" "$WORK/test"
+	apply_patch "$WORK/test" "$REPO/nvidia-dkms/patches/ubuntu-7.0-dma-buf-invalidate-mappings.patch" ||
+		die "nvidia-dkms/patches/ubuntu-7.0-dma-buf-invalidate-mappings.patch does not apply"
 	make -C "$WORK/test" -j"$JOBS" modules SYSSRC="$TEST_KERNEL" SYSOUT="$TEST_KERNEL" \
-		IGNORE_PREEMPT_RT_PRESENCE=1 >"$WORK/test.log" 2>&1 ||
+		IGNORE_CC_MISMATCH=1 IGNORE_XEN_PRESENCE=1 NV_EXCLUDE_BUILD_MODULES='' >"$WORK/test.log" 2>&1 ||
 		{ tail -50 "$WORK/test.log"; die "NVIDIA modules do not build against $TEST_KERNEL"; }
 	for m in nvidia nvidia-uvm nvidia-modeset nvidia-drm nvidia-peermem; do
 		[[ -f $WORK/test/kernel-open/$m.ko ]] || die "test build made no $m.ko"
 	done
-	modinfo -F vermagic "$WORK/test/kernel-open/nvidia.ko"
-	rm -rf "$WORK/test"
+	# modinfo is in /usr/sbin, which a user's PATH may lack.
+	PATH=$PATH:/usr/sbin:/sbin modinfo -F vermagic "$WORK/test/kernel-open/nvidia.ko"
+	rm -rf "$WORK/test" "$WORK/test.log"
 fi
 
+chmod -R u+rwX,go+rX,go-w "$WORK/root" # the same modes whatever the umask
 SIZE=$(du -sk "$WORK/root" | cut -f1)
 dkms_subst "$REPO/nvidia-dkms/control" >"$WORK/root/DEBIAN/control"
 # The files' checksums, so dpkg --verify and install.sh's same-version check can use them.

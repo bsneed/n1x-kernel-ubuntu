@@ -23,17 +23,17 @@ appropriate:
 
 Signed-off-by: Jacob Martin <jacob.martin@canonical.com>
 ---
- conftest.sh                      | 18 +++++++++++++-----
- nvidia-uvm/uvm_dmabuf_test.c     |  2 +-
- nvidia-uvm/uvm_linux.h           |  2 +-
- nvidia-uvm/uvm_va_range_dmabuf.c |  2 +-
+ kernel-open/conftest.sh                      | 18 +++++++++++++-----
+ kernel-open/nvidia-uvm/uvm_dmabuf_test.c     |  2 +-
+ kernel-open/nvidia-uvm/uvm_linux.h           |  2 +-
+ kernel-open/nvidia-uvm/uvm_va_range_dmabuf.c |  2 +-
  4 files changed, 16 insertions(+), 8 deletions(-)
 
 diff --git a/kernel-open/conftest.sh b/kernel-open/conftest.sh
-index 7ecfa4f..3b261d4 100755
+index 05ebfa6..b3c76a9 100755
 --- a/kernel-open/conftest.sh
 +++ b/kernel-open/conftest.sh
-@@ -2508,11 +2508,10 @@ compile_test() {
+@@ -2579,11 +2579,10 @@ compile_test() {
              rm -f conftest$$.c
  
              if [ -f conftest$$.o ]; then
@@ -47,7 +47,7 @@ index 7ecfa4f..3b261d4 100755
              fi
  
              # conftest #2: Check if dma_buf_attach_ops has the
-@@ -2527,11 +2526,20 @@ compile_test() {
+@@ -2598,11 +2597,20 @@ compile_test() {
              rm -f conftest$$.c
  
              if [ -f conftest$$.o ]; then
@@ -84,10 +84,10 @@ index db69a04..3a1c25f 100644
  #else
      dma_buf_move_notify(dmabuf);
 diff --git a/kernel-open/nvidia-uvm/uvm_linux.h b/kernel-open/nvidia-uvm/uvm_linux.h
-index f15666f..743219b 100644
+index 9d8662f..f0cfe76 100644
 --- a/kernel-open/nvidia-uvm/uvm_linux.h
 +++ b/kernel-open/nvidia-uvm/uvm_linux.h
-@@ -129,7 +129,7 @@
+@@ -132,7 +132,7 @@
  // importer support through UVM.
  //
  // This callback was previously called move_notify().

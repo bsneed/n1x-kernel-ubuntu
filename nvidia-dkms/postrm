@@ -1,7 +1,22 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# After a removal, each n1x kernel with headers that DKMS has no nvidia for any more gets
+# Ubuntu's nvidia-dkms-@NVIDIA_BRANCH@-open back, at the NVIDIA user space's version, under arm64
+# as its own postinst builds. /etc/dkms/nvidia.conf lets it build again: our source is gone.
 set -e
-# prerm removed the modules; drop the copies the initramfs still holds (see postinst).
-if [ "$1" = remove ] && [ -x /usr/sbin/update-initramfs ]; then
-	/usr/sbin/update-initramfs -u -k all
-fi
+[ "$1" = remove ] || exit 0
+command -v dkms >/dev/null || exit 0
+us=$(dpkg-query -W -f='${Version}' nvidia-kernel-common-@NVIDIA_BRANCH@ 2>/dev/null) || exit 0
+us=${us#*:}
+us=${us%-*}
+[ -d "/var/lib/dkms/nvidia/$us/source" ] || exit 0
+for b in /lib/modules/*/build; do
+	[ -e "$b/include" ] || continue
+	K=${b%/build}
+	K=${K##*/}
+	printf '%s\n' "$K" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+-n1x[0-9]+$' || continue
+	if dkms status -m nvidia -k "$K" | grep -q ': installed'; then continue; fi
+	echo "n1x-nvidia-dkms-@NVIDIA_BRANCH@-open: handing $K back to nvidia/$us"
+	dkms install -m nvidia -v "$us" -k "$K" -a arm64 ||
+		echo "n1x-nvidia-dkms-@NVIDIA_BRANCH@-open: WARNING: nvidia/$us did not install for $K, which has no NVIDIA driver now" >&2
+done

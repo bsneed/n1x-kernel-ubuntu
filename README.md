@@ -17,6 +17,8 @@ on any machine**. That rehearsal
 ([docs/rehearsal/2026-12-18-canonical-rc5.md](docs/rehearsal/2026-12-18-canonical-rc5.md))
 built the full patch set (0002, 0003, 0004, 0010–0018) in 22 minutes, and installed, upgraded and
 removed a trial kernel with `0003` alone next to Canonical's kernel on a copy of the P16's packages.
+The NVIDIA package was rehearsed the same way on 2026-12-19, an NVIDIA update included
+([docs/rehearsal/2026-12-19-nvidia-0009.md](docs/rehearsal/2026-12-19-nvidia-0009.md)).
 Not in this kernel: Omarchy's USB4/Thunderbolt dock support and its DRIPS (deepest idle state)
 work, each a later PR ([TODO.md](TODO.md)).
 
@@ -30,11 +32,11 @@ recipe and a patched NVIDIA driver. That history is in git and in the docs it le
 | Piece | What it is |
 |---|---|
 | `linux-image-7.0.0-2027.28-n1x1`, `linux-headers-7.0.0-2027.28-n1x1` | Canonical's `linux-nvidia-bos` 7.0.0-2027.28 source package (upstream 7.0.14) + `patches/ubuntu/`, on Canonical's own config of that kernel + `config/n1x.config`, built with the kernel's `make bindeb-pkg`. |
-| NVIDIA driver | Ubuntu's stock `nvidia-dkms-620-open` at exactly the version of the NVIDIA user space that is installed (620.85.02 on the P16 here), which DKMS builds for our kernel only. |
+| `n1x-nvidia-dkms-620-open` 620.85.02-n1x1 | NVIDIA's open kernel modules 620.85.02 (NVIDIA's source tarball) + [`patches/nvidia/0009`](patches/nvidia/README.md), USB-C outputs reported as DisplayPort, as a DKMS package that DKMS builds for our kernels only, and only while the NVIDIA user space is 620.85.02. Otherwise Ubuntu's stock `nvidia-dkms-620-open`, at the user space's version, builds instead. |
 
-Every input is pinned in [`sources`](sources): Canonical's `.dsc`, orig tarball and diff, and the
-headers package the base config comes from, each by SHA-256. `build.sh` also checks that the
-`.dsc` lists exactly those files with those sums.
+Every input is pinned in [`sources`](sources): Canonical's `.dsc`, orig tarball and diff, the
+headers package the base config comes from, and NVIDIA's tarball, each by SHA-256. `build.sh`
+also checks that the `.dsc` lists exactly those files with those sums.
 
 ### Next to Canonical's kernel
 
@@ -49,21 +51,21 @@ transaction that would change them.
 
 ### NVIDIA
 
-`install.sh` installs `nvidia-dkms-620-open` at the version of the installed
-`nvidia-kernel-common-620`, unless it is there already, and pins nothing: when Ubuntu updates
-NVIDIA, `apt full-upgrade` moves the user space and the DKMS package together and DKMS rebuilds.
-It first writes `/etc/dkms/nvidia.conf`, which limits the `nvidia` DKMS module to n1x kernels, so
-Canonical's kernels keep their prebuilt `linux-modules-nvidia-620-open-*` modules instead of a
-DKMS build that would take precedence once DKMS's version is newer
-([docs/install.md](docs/install.md#what-installsh-does), step 2).
+`install.sh` installs `n1x-nvidia-dkms-620-open` and Ubuntu's `nvidia-dkms-620-open` at the
+version of the installed `nvidia-kernel-common-620` (unless it is there already), and pins,
+holds and blocks nothing. Both are DKMS module `nvidia`; for each n1x kernel DKMS builds ours
+while the user space is 620.85.02, and Ubuntu's otherwise. `/etc/dkms/nvidia.conf`, written
+first, keeps Ubuntu's off Canonical's kernels (they keep their prebuilt
+`linux-modules-nvidia-620-open-*` modules) and, while ours applies, off ours. A kernel hook of
+our package builds ours for any n1x kernel installed later, with `install.sh` or without.
 
-**Parked: the patched NVIDIA DKMS package.** `patches/nvidia/`, `nvidia-dkms/` and
-`scripts/nvidia-dkms.sh` (`nvidia-n1x-dkms-620-open` 620.73.04, last built as revision 11 for
-7.3.6-n1x10) are kept but not built or installed. Stock 620.85.02 is what Canonical's kernel runs
-with, so it is enough for this kernel. Most of Omarchy's NVIDIA patches fixed displays on USB4
-docks, which this kernel doesn't drive yet, and `patches/nvidia/0010` (system suspend on 620.73.04,
-[docs/nvidia-gb20b-suspend.md](docs/nvidia-gb20b-suspend.md)) has not been checked against
-620.85.02. Whether to bring the package back is decided with the USB4 work ([TODO.md](TODO.md)).
+When Ubuntu updates NVIDIA, `apt full-upgrade` moves the user space and `nvidia-dkms-620-open`
+together as usual, and DKMS builds Ubuntu's new version for our kernel: it boots with a matching
+driver, without 0009 (USB-C outputs show as `Unknown-N` again). `check.sh` warns that 0009 is
+not applied until our package is rebuilt on the new version
+([docs/rebase.md](docs/rebase.md#nvidia-a-new-user-space)). The other NVIDIA patches of the 7.3 kernels wait in
+`patches/nvidia/later/` for the PRs that need them, USB4 docks above all
+([patches/nvidia/README.md](patches/nvidia/README.md#not-applied-later)).
 
 ### Patches
 
@@ -158,9 +160,9 @@ bash scripts/check.sh            # kernel, GRUB, NVIDIA, and on the P16 keyboard
 
 Secure Boot must be off; `install.sh` stops if it is on. It checks the packages against
 `SHA256SUMS`, simulates the whole apt transaction and stops before changing anything if apt would
-remove anything or change any package but ours. Then it installs the kernel and
-`nvidia-dkms-620-open`, checks that DKMS built the driver for our kernel (and takes our kernel off
-again if not), refreshes every initramfs, writes an nvidia-persistenced unit without Ubuntu's
+remove anything or change any package but ours. Then it installs the kernel,
+`n1x-nvidia-dkms-620-open` and `nvidia-dkms-620-open`, checks that DKMS built our driver for our
+kernel (and takes our kernel off again if not), refreshes every initramfs, writes an nvidia-persistenced unit without Ubuntu's
 ordering cycle when needed, and runs `update-grub`. A machine that still has the 7.3 kernels'
 install is refused until that release's `install.sh --remove` has run.
 [docs/install.md](docs/install.md) has every step.
@@ -241,10 +243,11 @@ sudo bash scripts/install.sh --remove
 sudo reboot
 ```
 
-This purges every n1x kernel package, and `nvidia-dkms-620-open` if `install.sh` installed it, in
-one apt transaction it checks first, takes DKMS's builds for our kernels off, deletes what
-`install.sh` wrote, and runs `update-grub`. Canonical's kernels, their NVIDIA modules and their
-metapackages stay ([details](docs/install.md#what---remove-does)).
+This purges every n1x kernel package, `n1x-nvidia-dkms-620-open`, and `nvidia-dkms-620-open` if
+`install.sh` installed it, in one apt transaction it checks first, takes DKMS's builds for our
+kernels off, deletes what `install.sh` wrote, and runs `update-grub`. Canonical's kernels, their
+NVIDIA modules and their metapackages stay ([details](docs/install.md#what---remove-does)).
+`sudo apt purge n1x-nvidia-dkms-620-open` alone keeps our kernel and hands it to Ubuntu's driver.
 
 ## Updates
 
@@ -252,9 +255,11 @@ metapackages stay ([details](docs/install.md#what---remove-does)).
   modules. A new ABI sorts above ours and becomes GRUB's default: boot it, see what it fixes, then
   rebuild ours on it ([docs/rebase.md](docs/rebase.md)). A new upload under the same ABI
   (7.0.0-2027.29, say) keeps the release name `7.0.0-2027-nvidia-bos`, so ours stays first.
-- **NVIDIA**: Ubuntu updates `nvidia-dkms-620-open` with the user space and DKMS rebuilds for our
-  kernel. Run `install.sh` again afterwards: it keeps the nvidia-persistenced unit in step and
-  refreshes every initramfs, ours included ([docs/install.md](docs/install.md#updates)).
+- **NVIDIA**: Ubuntu updates `nvidia-dkms-620-open` with the user space and DKMS builds it for
+  our kernel, without 0009 (above). Rebuild ours on the new version
+  ([docs/rebase.md](docs/rebase.md#nvidia-a-new-user-space)) and run `install.sh` again: it installs it, keeps the
+  nvidia-persistenced unit in step and refreshes every initramfs, ours included
+  ([docs/install.md](docs/install.md#updates)).
 - **This kernel**: each new release (`N1X_REVISION` raised, or a new Canonical base) is a new
   package name. `sudo bash scripts/install.sh` installs it next to the previous one and it sorts
   above it. After a good boot, purge the old one by its release, never the running kernel
@@ -262,7 +267,7 @@ metapackages stay ([details](docs/install.md#what---remove-does)).
   ([docs/install.md](docs/install.md#updates)):
 
   ```sh
-  sudo dkms unbuild nvidia/620.85.02 -k 7.0.0-2027.28-n1x1 -a arm64
+  sudo dkms unbuild nvidia/620.85.02-n1x1 -k 7.0.0-2027.28-n1x1 -a arm64
   sudo apt purge linux-image-7.0.0-2027.28-n1x1 linux-headers-7.0.0-2027.28-n1x1
   ```
 
@@ -270,7 +275,7 @@ metapackages stay ([details](docs/install.md#what---remove-does)).
 
 ```sh
 bash tests/run.sh                # the helpers in scripts/ and the patches: tests/t-*.sh
-shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm
+shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm nvidia-dkms/kernel-postinst
 ```
 
 The patch tests apply each patch to the files of Canonical's tree it touches
@@ -288,7 +293,7 @@ CI's `lint` job runs both on every push.
   (0010–0018), and the netdev maintainers who merged it.
 - [Omarchy](https://github.com/omacom/omarchy-pkgs): the `linux-omarchy-aarch64` recipe this
   repository built until 7.3.6-n1x10, its N1x patches (Birk Skyum and the Omarchy authors), and
-  the NVIDIA N1x display patches parked in `patches/nvidia/`.
+  the NVIDIA N1x display patches in `patches/nvidia/` (0009, Ryan Hughes, and those in `later/`).
 - The ProArt P16 work this builds on:
   [LeonMarzollDev/proart-p16-linux](https://github.com/LeonMarzollDev/proart-p16-linux),
   [johannhartmann/asus-proart-p16-rtx-spark-linux](https://github.com/johannhartmann/asus-proart-p16-rtx-spark-linux)
@@ -296,5 +301,5 @@ CI's `lint` job runs both on every push.
 
 ## License
 
-GPL-2.0-only, as the kernel. The NVIDIA open kernel modules in the parked DKMS package are dual
-MIT/GPL-2.0.
+GPL-2.0-only, as the kernel. The NVIDIA open kernel modules in `n1x-nvidia-dkms-620-open` are
+dual MIT/GPL-2.0.

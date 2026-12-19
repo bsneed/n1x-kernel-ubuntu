@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Helpers for scripts/build.sh and scripts/nvidia-dkms.sh: Canonical's source package and base
-# config, the checkout's commit, and the (parked) DKMS package templates. Sourced, not run;
+# config, the checkout's commit, and the NVIDIA DKMS package templates. Sourced, not run;
 # tests/run.sh covers them.
 # shellcheck shell=bash
 

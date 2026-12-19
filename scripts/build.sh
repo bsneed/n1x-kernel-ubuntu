@@ -8,13 +8,16 @@
 # Canonical's own config of it + config/n1x.config, packaged with the kernel's own
 # `make bindeb-pkg` as linux-image/linux-headers-<version>-n1x<N>, which install next to
 # Canonical's packages. It is built out of tree (build/obj), so the bindeb-pkg debian/ never
-# meets the debian/ of Canonical's packaging in the source tree.
+# meets the debian/ of Canonical's packaging in the source tree. It also builds our NVIDIA DKMS
+# package, n1x-nvidia-dkms-<branch>-open (scripts/nvidia-dkms.sh: NVIDIA's driver with
+# patches/nvidia), and test-builds its modules against the new kernel's headers package.
 # Every input is pinned in ./sources and checked against its SHA-256.
 # The checkout must be clean (its commit goes into out/SOURCE and sets the build timestamps);
 # --allow-dirty builds anyway and marks the commit -dirty.
-# Output: out/*.deb, out/SHA256SUMS and out/SOURCE. Work tree: build/ (safe to delete).
+# Output: out/*.deb (the kernel's two and the NVIDIA one), out/SHA256SUMS and out/SOURCE.
+# Work tree: build/ (safe to delete).
 # Remove: rm -rf build out
-# Run with: bash scripts/build.sh [--jobs N] [--prepare-only] [--allow-dirty]
+# Run with: bash scripts/build.sh [--jobs N] [--prepare-only] [--skip-nvidia-test] [--allow-dirty]
 #           (on Ubuntu 26.04 arm64 with the packages in scripts/build-deps.txt installed,
 #            or anywhere with Docker: bash scripts/container-build.sh)
 set -euo pipefail
@@ -24,11 +27,13 @@ set -euo pipefail
 JOBS=$(nproc)
 PREPARE_ONLY=0
 ALLOW_DIRTY=0
+NVIDIA_TEST=1
 while [[ $# -gt 0 ]]; do
 	case $1 in
 	--jobs) need_arg $# "$1"; JOBS=$2; shift 2 ;;
 	--prepare-only) PREPARE_ONLY=1; shift ;;
 	--allow-dirty) ALLOW_DIRTY=1; shift ;;
+	--skip-nvidia-test) NVIDIA_TEST=0; shift ;;
 	*) die "unknown option $1" ;;
 	esac
 done
@@ -71,6 +76,7 @@ fetch "$CANONICAL_POOL/$CANONICAL_DSC" "$CANONICAL_DSC_SHA256" "$DL/$CANONICAL_D
 fetch "$CANONICAL_POOL/$CANONICAL_ORIG" "$CANONICAL_ORIG_SHA256" "$DL/$CANONICAL_ORIG"
 fetch "$CANONICAL_POOL/$CANONICAL_DIFF" "$CANONICAL_DIFF_SHA256" "$DL/$CANONICAL_DIFF"
 fetch "$BASE_CONFIG_URL" "$BASE_CONFIG_SHA256" "$DL/${BASE_CONFIG_URL##*/}"
+fetch "$NVIDIA_URL" "$NVIDIA_SHA256" "$DL/${NVIDIA_URL##*/}"
 dsc_check "$DL/$CANONICAL_DSC" "$CANONICAL_ORIG" "$CANONICAL_ORIG_SHA256" \
 	"$CANONICAL_DIFF" "$CANONICAL_DIFF_SHA256" || die "$CANONICAL_DSC and sources disagree (see above)"
 
@@ -119,12 +125,22 @@ MODULES=$OBJ/debian/linux-image-$RELEASE/lib/modules
 UNSIGNED=$(unsigned_modules "$MODULES") || die "cannot check the module signatures of linux-image-$RELEASE (see above)"
 [[ -z $UNSIGNED ]] || die "$(wc -l <<<"$UNSIGNED") modules in linux-image-$RELEASE are not signed (see the SIGN lines above)"
 
-# NVIDIA: the driver is Ubuntu's nvidia-dkms-<branch>-open, which install.sh installs and DKMS
-# builds for this kernel. Our patched DKMS package (scripts/nvidia-dkms.sh) is parked: not built.
+# --- NVIDIA package ------------------------------------------------------------------------
+# Test-built against the headers package, as DKMS builds it on the laptop.
+HDRS=$BUILD/nvidia-headers
+rm -rf "$HDRS" && mkdir -p "$HDRS"
+NVTEST=()
+if [[ $NVIDIA_TEST -eq 1 ]]; then
+	dpkg-deb -x "$BUILD/linux-headers-${RELEASE}_${RELEASE}_arm64.deb" "$HDRS"
+	NVTEST=(--test-kernel "$HDRS/usr/src/linux-headers-$RELEASE")
+fi
+bash "$REPO/scripts/nvidia-dkms.sh" --tarball "$DL/${NVIDIA_URL##*/}" --out "$BUILD" --jobs "$JOBS" "${NVTEST[@]}"
+rm -rf "$HDRS"
 
 # --- Output --------------------------------------------------------------------------------
 rm -f "$OUT"/*.deb "$OUT"/SHA256SUMS "$OUT"/SOURCE
-cp "$BUILD"/linux-image-"$RELEASE"_*.deb "$BUILD"/linux-headers-"$RELEASE"_*.deb "$OUT"/
+cp "$BUILD"/linux-image-"$RELEASE"_*.deb "$BUILD"/linux-headers-"$RELEASE"_*.deb \
+	"$BUILD"/n1x-nvidia-dkms-*_arm64.deb "$OUT"/
 printf 'https://github.com/bsneed/n1x-kernel-ubuntu commit %s\n' "$COMMIT" >"$OUT/SOURCE"
 (cd "$OUT" && sha256sum ./*.deb >SHA256SUMS)
 msg "Done: $OUT"

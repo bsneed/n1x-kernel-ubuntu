@@ -4,7 +4,7 @@ What to do each time Canonical publishes a new `linux-nvidia-bos` in
 [ppa:canonical-nvidia/rtx-spark](https://launchpad.net/~canonical-nvidia/+archive/ubuntu/rtx-spark):
 boot theirs to see what it fixes, then rebuild ours on their source with only the patches it
 still needs. The examples move from 7.0.0-2027.28 to a made-up 7.0.0-2028.29; put in the real
-version.
+version. When Ubuntu updates NVIDIA instead, see [NVIDIA: a new user space](#nvidia-a-new-user-space).
 
 Nothing here is automated, and the procedure has not been run yet: 7.0.0-2027.28 is the first
 Canonical base.
@@ -102,6 +102,7 @@ Then edit `sources`:
 | `BASE_CONFIG_PATH` | `usr/src/linux-headers-7.0.0-2028-nvidia-bos/.config` |
 | `BASE_CONFIG_FILE_SHA256` | the SHA-256 of that `.config` |
 | `N1X_REVISION` | `1`, with a line in the comment above it: the new base, which patches it carries and which it dropped |
+| `NVIDIA_N1X_REVISION` | raised by one: the NVIDIA package is rebuilt from the new commit, which it records, so it is other files under the same version (TODO.md) |
 
 The comments in `sources`, `config/n1x.config`'s header and `tests/t-lib.sh` name 7.0.0-2027.28
 too; `t-lib.sh` checks the pinned release and file names, so update its expectations with them.
@@ -267,8 +268,46 @@ removal hook looks only under `aarch64`; [install.md](install.md#updates)):
 
 ```sh
 dkms status
-sudo dkms unbuild nvidia/620.85.02 -k 7.0.0-2027.28-n1x1 -a arm64
+sudo dkms unbuild nvidia/620.85.02-n1x1 -k 7.0.0-2027.28-n1x1 -a arm64
 sudo apt purge linux-image-7.0.0-2027.28-n1x1 linux-headers-7.0.0-2027.28-n1x1
 ```
 
 Canonical's own older kernels go as apt removes them (`apt autoremove`), as usual.
+
+## NVIDIA: a new user space
+
+When Ubuntu updates NVIDIA 620 (`nvidia-kernel-common-620` and the rest, 620.85.03 say),
+`apt full-upgrade` takes it as usual and DKMS builds Ubuntu's `nvidia-dkms-620-open` 620.85.03
+for our kernel, so it boots with a matching driver, but without `patches/nvidia/0009`:
+`check.sh` warns `patches/nvidia/0009 is not applied: the NVIDIA user space is 620.85.03 and
+n1x-nvidia-dkms-620-open is for 620.85.02`. To get 0009 back, rebuild our package on that
+version:
+
+1. Pin NVIDIA's tarball in `sources`: `NVIDIA_VERSION` (the user space's upstream version),
+   `NVIDIA_URL`, `NVIDIA_SHA256` (check `sha256sum` against NVIDIA's `<tarball>.sha256sum` next
+   to it), and `NVIDIA_N1X_REVISION` back at `1`, with a line in the comment above it.
+2. Check 0009 on it, in an empty directory:
+   `tar -xf NVIDIA-kernel-module-source-620.85.03.tar.xz && cd NVIDIA-kernel-module-source-620.85.03 &&
+   patch -p1 --dry-run --fuzz=0 <…/patches/nvidia/0009-report-usb-c-connectors-as-displayport.patch`.
+   If it applies, add `Checked against 620.85.03: unchanged.` to its bracketed note; if not,
+   rebase it there, keeping its author, and say what changed in the note. If NVIDIA reports
+   USB-C connectors as DisplayPort itself, drop 0009 and the package. Do the same for
+   `nvidia-dkms/patches/` (Ubuntu's DKMS patches; compare with `debian/dkms_nvidia/patches` of
+   Ubuntu's `nvidia-graphics-drivers-620` at that version), and update the table in
+   [patches/nvidia/README.md](../patches/nvidia/README.md) for `later/`.
+3. `bash tests/run.sh`, then build. A full `scripts/build.sh` rebuilds the kernel too, and a
+   kernel built from another commit is other files under the same version, which `install.sh`
+   refuses (raise `N1X_REVISION` then, for a new kernel release). To keep the installed kernel,
+   build the NVIDIA package alone, against its headers, next to its packages from the last
+   build (`out/` of that commit):
+
+   ```sh
+   curl -fLO https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-620.85.03.tar.xz
+   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) bash scripts/nvidia-dkms.sh \
+   	--tarball NVIDIA-kernel-module-source-620.85.03.tar.xz --out out \
+   	--test-kernel /usr/src/linux-headers-7.0.0-2027.28-n1x1
+   (cd out && sha256sum ./*.deb >SHA256SUMS)
+   ```
+
+4. `sudo bash scripts/install.sh`, `sudo reboot`, `bash scripts/check.sh`: it shows
+   `OK NVIDIA 620.85.03 with patches/nvidia/0009 (DKMS nvidia/620.85.03-n1x1)`.

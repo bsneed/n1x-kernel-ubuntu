@@ -1,0 +1,56 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# n1x-nvidia-dkms-@NVIDIA_BRANCH@-open's kernel hook (/usr/share/kernel/postinst.d/dkms-n1x-nvidia KERNEL),
+# also run by its postinst for each kernel: DKMS's nvidia for an n1x kernel. A kernel's postinst
+# runs it after /etc/kernel/postinst.d/dkms (run-parts sorts both directories by name).
+# That hook builds under uname -m's architecture (aarch64), and DKMS's autoinstall tries only
+# the newest version of a module, ours: so it builds nothing for an n1x kernel. This builds ours
+# under arm64. Where ours does not build for the kernel (exit 77: the NVIDIA user space is not
+# @NVIDIA_VERSION@), DKMS keeps the build it has, and with none it gets Ubuntu's
+# nvidia-dkms-@NVIDIA_BRANCH@-open's newest version, which /etc/dkms/nvidia.conf then lets build.
+set -e
+K=$1 M=nvidia V=@DEB_VERSION@ A=arm64
+# n1x kernels only (scripts/lib-nvidia.sh's NVIDIA_DKMS_KERNELS, as in dkms.conf).
+printf '%s\n' "$K" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+-n1x[0-9]+$' || exit 0
+command -v dkms >/dev/null || exit 0
+[ -d /var/lib/dkms/$M/$V/source ] || exit 0
+if [ ! -e "/lib/modules/$K/build/include" ]; then
+	echo "dkms-n1x-nvidia: no headers for $K, so no NVIDIA driver for it" >&2
+	exit 0
+fi
+
+# builds KERNEL: "VERSION ARCH STATE" for each nvidia build for KERNEL.
+builds() {
+	dkms status -m $M -k "$1" | sed -n 's|^nvidia/\([^,]*\), [^,]*, \([^:]*\): \([a-z]*\).*|\1 \2 \3|p'
+}
+
+if builds "$K" | grep -qx "$V $A installed"; then exit 0; fi
+# dkms install takes a build as it is; dkms build reads dkms.conf (and the user space) again.
+if builds "$K" | grep -qx "$V $A built"; then dkms unbuild -m $M -v $V -k "$K" -a $A >/dev/null; fi
+rc=0
+dkms build -m $M -v $V -k "$K" -a $A || rc=$?
+case $rc in
+0)
+	# DKMS's other nvidia builds for this kernel step aside, of any version and architecture:
+	# one installed over another would archive its files and restore them later.
+	builds "$K" | while read -r v a _; do
+		[ "$v $a" = "$V $A" ] && continue
+		echo "dkms-n1x-nvidia: nvidia/$v ($a) steps aside for $V on $K"
+		dkms unbuild -m $M -v "$v" -k "$K" -a "$a" >/dev/null
+	done
+	dkms install -m $M -v $V -k "$K" -a $A
+	;;
+77)
+	if builds "$K" | grep -q ' installed$'; then exit 0; fi
+	s=$(dkms status -m $M | sed -n 's|^nvidia/\([^,:]*\)[,:].*|\1|p' | grep -v -- '-n1x[0-9]' | sort -uV | tail -1)
+	if [ -z "$s" ]; then
+		echo "dkms-n1x-nvidia: $M/$V is not for $K, and DKMS has no other nvidia version: no NVIDIA driver for $K" >&2
+		exit 0
+	fi
+	echo "dkms-n1x-nvidia: $M/$V is not for $K (the NVIDIA user space is not @NVIDIA_VERSION@); installing nvidia/$s"
+	rc=0
+	dkms install -m $M -v "$s" -k "$K" -a $A || rc=$?
+	[ "$rc" -eq 77 ] || exit "$rc"
+	;;
+*) exit "$rc" ;;
+esac

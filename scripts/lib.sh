@@ -20,8 +20,7 @@ require_root() {
 	[[ $EUID -eq 0 ]] || die "run as root (sudo bash $0)"
 }
 
-# Load the pinned inputs (KEY=value lines) from $1, default $REPO/sources. The keys of the
-# parked NVIDIA DKMS package are checked by scripts/nvidia-dkms.sh, which alone uses them.
+# Load the pinned inputs (KEY=value lines) from $1, default $REPO/sources.
 load_sources() {
 	local file=${1:-$REPO/sources}
 	[[ -r $file ]] || die "missing $file"
@@ -31,7 +30,7 @@ load_sources() {
 	for key in CANONICAL_POOL CANONICAL_VERSION CANONICAL_DSC CANONICAL_DSC_SHA256 \
 		CANONICAL_ORIG CANONICAL_ORIG_SHA256 CANONICAL_DIFF CANONICAL_DIFF_SHA256 \
 		BASE_CONFIG_URL BASE_CONFIG_SHA256 BASE_CONFIG_PATH BASE_CONFIG_FILE_SHA256 \
-		N1X_REVISION NVIDIA_BRANCH; do
+		N1X_REVISION NVIDIA_BRANCH NVIDIA_VERSION NVIDIA_URL NVIDIA_SHA256 NVIDIA_N1X_REVISION; do
 		[[ -n ${!key:-} ]] || die "$file does not set $key"
 	done
 }

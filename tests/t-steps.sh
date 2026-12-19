@@ -29,14 +29,14 @@ eq "simulate: shows apt's error" "E: Unable to locate package x|ERROR: apt canno
 rm -f "$T/steps-apt-fails" "$T/steps-apt-out"
 
 # --- /etc/dkms/nvidia.conf ---------------------------------------------------------------------
-NVIDIA_DKMS_CONF=$T/etc-dkms/nvidia.conf
+NVIDIA_DKMS_CONF=$T/etc-dkms/nvidia.conf BRANCH=620
 eq "dkms conf: written (and its directory)" "0|" "$(steps nvidia_dkms_conf_apply)"
-eq "dkms conf: what nvidia_dkms_conf_text says" "$(nvidia_dkms_conf_text)" "$(cat "$NVIDIA_DKMS_CONF")"
+eq "dkms conf: what nvidia_dkms_conf_text says" "$(nvidia_dkms_conf_text 620)" "$(cat "$NVIDIA_DKMS_CONF")"
 eq "dkms conf: readable by all" 644 "$(stat -c %a "$NVIDIA_DKMS_CONF")"
-eq "dkms conf: says so" "==> Wrote $NVIDIA_DKMS_CONF: DKMS builds the NVIDIA driver for n1x kernels only" "$(cat "$T/steps-out")"
+eq "dkms conf: says so" "==> Wrote $NVIDIA_DKMS_CONF: DKMS builds Ubuntu's NVIDIA driver for n1x kernels only, and there only when n1x-nvidia-dkms-620-open can't" "$(cat "$T/steps-out")"
 eq "dkms conf: a second time changes nothing and says nothing" "0||" "$(steps nvidia_dkms_conf_apply)|$(cat "$T/steps-out")"
 printf '%s (old text)\n' "$NVIDIA_DKMS_MARK" >"$NVIDIA_DKMS_CONF"
-eq "dkms conf: an older one of ours is rewritten" "0|$(nvidia_dkms_conf_text)" "$(steps nvidia_dkms_conf_apply | cut -d'|' -f1)|$(cat "$NVIDIA_DKMS_CONF")"
+eq "dkms conf: an older one of ours is rewritten" "0|$(nvidia_dkms_conf_text 620)" "$(steps nvidia_dkms_conf_apply | cut -d'|' -f1)|$(cat "$NVIDIA_DKMS_CONF")"
 printf 'BUILD_EXCLUSIVE_KERNEL="^6"\n' >"$NVIDIA_DKMS_CONF"
 eq "dkms conf: someone else's stops the install" "1|" "$(steps nvidia_dkms_conf_apply)"
 eq "dkms conf: ... and stays" 'BUILD_EXCLUSIVE_KERNEL="^6"' "$(cat "$NVIDIA_DKMS_CONF")"
@@ -69,21 +69,35 @@ modinfo() { grep -q "^nvidia/[^,]*, $2, .*: installed" "$T/steps-dkms" && echo "
 V=620.85.02
 CAN="nvidia/$V, 7.0.0-2027-nvidia-bos, arm64: built"
 printf '%s\n' "$CAN" >"$T/steps-dkms"
-eq "nvidia: DKMS builds it when the hooks didn't, as the kernel's hook does (uname's arch)" "0|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE" \
+eq "nvidia: DKMS builds Ubuntu's when the hooks didn't, under dpkg's arch (arm64)" "0|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE -a arm64|dkms status -m nvidia" \
 	"$(steps nvidia_for_release "$V")"
 eq "nvidia: already there (nvidia-dkms's postinst built it)" "0|dkms status -m nvidia" "$(steps nvidia_for_release "$V")"
 printf '%s\nnvidia/%s, %s, aarch64: installed (Differences between built and installed modules)\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
 eq "nvidia: already there under uname's arch (the kernel's hook built it)" "0|dkms status -m nvidia" "$(steps nvidia_for_release "$V")"
 printf '%s\nnvidia/620.73.04, %s, arm64: installed\nnvidia/%s, %s, arm64: built\n' "$CAN" "$RELEASE" "$V" "$RELEASE" >"$T/steps-dkms"
 touch "$T/steps-dkms-broken"
-eq "nvidia: another version installed, or this one only built, is not enough" "1|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE" \
+eq "nvidia: another version installed, or this one only built, is not enough" "1|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE -a arm64" \
 	"$(steps nvidia_for_release "$V")"
 printf '%s\n' "$CAN" >"$T/steps-dkms"
-eq "nvidia: a failed build fails" "1|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE" "$(steps nvidia_for_release "$V")"
+eq "nvidia: a failed build fails" "1|dkms status -m nvidia|dkms install -m nvidia -v $V -k $RELEASE -a arm64" "$(steps nvidia_for_release "$V")"
 rm -f "$T/steps-dkms-broken"
 printf 'nvidia/%s, %s, arm64: installed\n' "$V" "$RELEASE" >"$T/steps-dkms"
 eq "nvidia: a module modprobe wouldn't take from DKMS fails" "1" "$(MODPATH=kernel/nvidia-620-open steps nvidia_for_release "$V" | cut -d'|' -f1)"
 eq "nvidia: ... and says which" "WARNING: modinfo -k $RELEASE nvidia finds /lib/modules/$RELEASE/kernel/nvidia-620-open/nvidia.ko.zst, not DKMS's module" "$(cat "$T/steps-err")"
+# Ours (*-n1x*): its kernel hook builds it and hands the kernel over (N1X_NVIDIA_HOOK).
+O=620.85.02-n1x1
+printf '#!/bin/bash\necho "hook $*" >>"%s/steps-log"\n[[ -f "%s/steps-hook-skips" ]] || echo "nvidia/%s, $1, arm64: installed" >>"%s/steps-dkms"\n' "$T" "$T" "$O" "$T" >"$T/steps-hook"
+chmod +x "$T/steps-hook"
+printf '%s\nnvidia/%s, %s, arm64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"
+eq "nvidia: ours is built by its hook, which hands the kernel over" "0|dkms status -m nvidia|hook $RELEASE|dkms status -m nvidia" \
+	"$(N1X_NVIDIA_HOOK=$T/steps-hook steps nvidia_for_release "$O")"
+eq "nvidia: ours there already: no hook" "0|dkms status -m nvidia" "$(N1X_NVIDIA_HOOK=$T/steps-hook steps nvidia_for_release "$O")"
+printf '%s\nnvidia/%s, %s, arm64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms" && touch "$T/steps-hook-skips"
+eq "nvidia: the hook leaves Ubuntu's (ours didn't build): fails, and says so" "1|dkms status -m nvidia|hook $RELEASE|dkms status -m nvidia|WARNING: DKMS has no nvidia $O installed for $RELEASE" \
+	"$(N1X_NVIDIA_HOOK=$T/steps-hook steps nvidia_for_release "$O")|$(cat "$T/steps-err")"
+printf '#!/bin/bash\necho "hook $*" >>"%s/steps-log"\nexit 4\n' "$T" >"$T/steps-hook"
+eq "nvidia: a hook that fails fails" "1|dkms status -m nvidia|hook $RELEASE" "$(N1X_NVIDIA_HOOK=$T/steps-hook steps nvidia_for_release "$O")"
+rm -f "$T/steps-hook-skips"
 
 # --- what DKMS has installed for a kernel -------------------------------------------------------
 printf '%s\nnvidia/%s, %s, arm64: built\nnvidia/620.73.04, 7.0.0-2027.28-n1x2, aarch64: installed\n' "$CAN" "$V" "$RELEASE" >"$T/steps-dkms"

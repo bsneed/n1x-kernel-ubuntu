@@ -117,6 +117,25 @@ deb_vs_installed() {
 	return 2
 }
 
+# n1x_nvidia_deb DIR BRANCH: our NVIDIA DKMS package for BRANCH in DIR (scripts/build.sh puts it in
+# out/ next to the kernel's), as DIR/n1x-nvidia-dkms-BRANCH-open_VERSION_arm64.deb. Fails, saying
+# why on stderr, unless there is exactly one.
+n1x_nvidia_deb() {
+	local -a found=()
+	local f
+	for f in "$1/$(n1x_nvidia_pkg "$2")"_*_arm64.deb; do [[ ! -f $f ]] || found+=("$f"); done
+	case ${#found[@]} in
+	1) printf '%s\n' "${found[0]}" ;;
+	0) echo "missing $1/$(n1x_nvidia_pkg "$2")_<version>_arm64.deb" >&2; return 1 ;;
+	*) echo "more than one $(n1x_nvidia_pkg "$2") package in $1: ${found[*]##*/}" >&2; return 1 ;;
+	esac
+}
+
+# sums_list SUMS NAME: true if the sha256sum file SUMS has a line for NAME (as ./NAME or NAME).
+sums_list() {
+	awk -v n="$2" '$2 == n || $2 == "./" n || $2 == "*" n || $2 == "*./" n { f = 1 } END { exit !f }' "$1"
+}
+
 # n1x_gpu: prints the N1x laptop GPU (RTX Spark N1X, 10de:2e03, 2e06 or 2e13) as vendor:device,
 # or fails if there is none (a DGX Spark's GB10 is 10de:2e12).
 n1x_gpu() {

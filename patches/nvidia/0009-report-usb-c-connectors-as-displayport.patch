@@ -19,7 +19,8 @@ Report USB-C connectors as DisplayPort and give them the DP connector
 properties (content protection, DP colorspace and HDR metadata).
 
 [n1x-kernel-ubuntu: rebased onto 620.73.04, whose HDMI branch gained the
-ALLM properties; only the context of the DP colorspace hunk changed.]
+ALLM properties; only the context of the DP colorspace hunk changed.
+Checked against 620.85.02: unchanged.]
 ---
  kernel-open/nvidia-drm/nvidia-drm-connector.c | 4 +++-
  kernel-open/nvidia-drm/nvidia-drm-utils.c     | 3 +++
