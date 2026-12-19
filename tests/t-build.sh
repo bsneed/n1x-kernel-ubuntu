@@ -56,9 +56,17 @@ if command -v dpkg-source >/dev/null; then
 	printf 'VERSION = 7\n' >"$S/linux-x-1.0/Makefile"
 	printf 'one\ntwo\nthree\n' >"$S/linux-x-1.0/drivers/f.c"
 	tar -C "$S" -czf "$S/linux-x_1.0.orig.tar.gz" linux-x-1.0
-	mkdir -p "$S/linux-x-1.0/debian/source"
+	mkdir -p "$S/linux-x-1.0/debian/source" "$S/linux-x-1.0/debian/scripts" "$S/linux-x-1.0/debian.x"
 	printf 'one\ntwo\nthree\nfour\n' >"$S/linux-x-1.0/drivers/f.c"
 	printf '1.0\n' >"$S/linux-x-1.0/debian/source/format"
+	# Canonical's reconstruct script, shaped like debian.nvidia-bos/reconstruct; the diff drops
+	# sign-module's mode and can't carry the symlink.
+	printf 'DEBIAN=debian.x\n' >"$S/linux-x-1.0/debian/debian.env"
+	printf '#!/bin/bash -eu\nexit 0\n' >"$S/linux-x-1.0/debian/scripts/sign-module"
+	chmod 755 "$S/linux-x-1.0/debian/scripts/sign-module"
+	printf '%s\n' '# Recreate any symlinks created since the orig.' \
+		"[ ! -L 'drivers/g.c' ] && ln -sf 'f.c' 'drivers/g.c'" '# Remove any files deleted from the orig.' \
+		"chmod +x 'debian/scripts/sign-module'" 'exit 0' >"$S/linux-x-1.0/debian.x/reconstruct"
 	printf 'Source: linux-x\nMaintainer: t <t@t>\n\nPackage: linux-x\nArchitecture: all\nDescription: t\n' >"$S/linux-x-1.0/debian/control"
 	printf 'linux-x (1.0-1) resolute; urgency=medium\n\n  * t\n\n -- t <t@t>  Thu, 17 Dec 2026 00:00:00 +0000\n' >"$S/linux-x-1.0/debian/changelog"
 	(cd "$S" && dpkg-source -b linux-x-1.0 >/dev/null 2>&1)
@@ -80,6 +88,28 @@ if command -v dpkg-source >/dev/null; then
 	rm "$T/srcbad/linux-x_1.0.orig.tar.gz"
 	fails "unpack: without the orig tarball" unpack_source "$T/srcbad/linux-x_1.0-1.dsc" "$T/tree-bad3"
 	fails "unpack: a missing .dsc" unpack_source "$T/none.dsc" "$T/tree-bad4"
+	# The reconstruct script ran: the mode and the symlink a format 1.0 diff loses are back.
+	eq "unpack: dpkg-source alone loses sign-module's mode" no \
+		"$(dpkg-source --no-copy -x "$S/linux-x_1.0-1.dsc" "$T/tree-raw" >/dev/null 2>&1; [[ -x $T/tree-raw/debian/scripts/sign-module ]] && echo yes || echo no)"
+	eq "unpack: reconstruct makes sign-module executable" yes "$([[ -x $T/tree/debian/scripts/sign-module ]] && echo yes || echo no)"
+	eq "unpack: reconstruct recreates the symlink" f.c "$(readlink "$T/tree/drivers/g.c")"
+	eq "reconstruct: a second run changes nothing" "ok|f.c" "$(reconstruct "$T/tree" && echo ok)|$(readlink "$T/tree/drivers/g.c")"
+	rm "$T/tree-raw/debian.x/reconstruct"
+	fails "reconstruct: no script" reconstruct "$T/tree-raw"
+	eq "reconstruct: says which" "$T/tree-raw/debian/debian.env names no reconstruct script (debian.x)" "$(reconstruct "$T/tree-raw" 2>&1)"
+	rm "$T/tree-raw/debian/debian.env"
+	eq "reconstruct: no debian.env" "$T/tree-raw/debian/debian.env names no reconstruct script (no DEBIAN=)" "$(reconstruct "$T/tree-raw" 2>&1)"
+	printf 'DEBIAN=debian.x\n' >"$T/tree-raw/debian/debian.env"
+	printf 'exit 3\n' >"$T/tree-raw/debian.x/reconstruct"
+	eq "reconstruct: a failing script fails, named" "$T/tree-raw/debian.x/reconstruct failed|1" \
+		"$(reconstruct "$T/tree-raw" 2>&1)|$(reconstruct "$T/tree-raw" >/dev/null 2>&1; echo $?)"
+	rm -rf "$T/tree-raw"
+	# unpack_source stops when the source package has no reconstruct script.
+	mkdir -p "$T/norecon" && tar -C "$T/norecon" -xzf "$S/linux-x_1.0.orig.tar.gz"
+	cp -R "$T/tree/debian" "$T/norecon/linux-x-1.0/" && cp "$S/linux-x_1.0.orig.tar.gz" "$T/norecon/"
+	(cd "$T/norecon" && dpkg-source -b linux-x-1.0 >/dev/null 2>&1)
+	fails "unpack: a source package without a reconstruct script" unpack_source "$T/norecon/linux-x_1.0-1.dsc" "$T/norecon/tree"
+	rm -rf "$T/norecon"
 
 	# patches/ubuntu goes on that tree in name order, as build.sh applies it.
 	mkdir -p "$T/series"
@@ -124,6 +154,41 @@ if command -v dpkg-deb >/dev/null; then
 else
 	skip "base_config" "no dpkg-deb"
 fi
+
+# --- build.sh's checks of the image package ------------------------------------------------------
+if command -v dpkg-deb >/dev/null; then
+	# vmlinuz first, then enough files that a reader which stops early breaks dpkg-deb's pipe.
+	mkdir -p "$T/img/DEBIAN" "$T/img/boot" "$T/img/z"
+	printf 'Package: linux-image-x\nVersion: 1\nArchitecture: all\nMaintainer: t <t@t>\nDescription: t\n' >"$T/img/DEBIAN/control"
+	printf 'k' >"$T/img/boot/vmlinuz-7.0.0-2027.28-n1x1"
+	(cd "$T/img/z" && seq -f 'file-with-a-long-name-to-fill-the-pipe-%05g' 1 6000 | xargs touch)
+	dpkg-deb --root-owner-group -Znone --build "$T/img" "$T/img.deb" >/dev/null
+	eq "deb_has: the file, early in a long listing" ok "$(deb_has "$T/img.deb" /boot/vmlinuz-7.0.0-2027.28-n1x1 && echo ok)"
+	eq "deb_has: grep -q in its place dies of SIGPIPE under pipefail" 1 \
+		"$(set -o pipefail; dpkg-deb -c "$T/img.deb" 2>/dev/null | grep -q ' ./boot/vmlinuz-7.0.0-2027.28-n1x1$' && echo 0 || echo 1)"
+	fails "deb_has: another release" deb_has "$T/img.deb" /boot/vmlinuz-7.0.0-2027.28-n1x2
+	fails "deb_has: a prefix of the name" deb_has "$T/img.deb" /boot/vmlinuz-7.0.0-2027.28-n1x
+	fails "deb_has: a directory's name without ./" deb_has "$T/img.deb" boot/vmlinuz-7.0.0-2027.28-n1x1
+	fails "deb_has: no package" deb_has "$T/none.deb" /boot/vmlinuz-7.0.0-2027.28-n1x1
+	rm -rf "$T/img" "$T/img.deb"
+else
+	skip "deb_has" "no dpkg-deb"
+fi
+M=$T/mods/7.0.0-2027.28-n1x1/kernel
+mkdir -p "$M/net" "$M/drivers/staging/x" "$M/drivers/gpu"
+printf 'elf\0\0~Module signature appended~\n' >"$M/net/signed.ko"
+printf 'elf\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' >"$M/net/unsigned.ko"
+printf '~Module signature appended~' >"$M/drivers/gpu/no-newline.ko"
+printf 'elf' >"$M/drivers/staging/x/staging.ko"
+printf 'elf' >"$M/net/modules.order"
+eq "unsigned modules: the unsigned ones, staging and non-modules aside" \
+	"$M/drivers/gpu/no-newline.ko|$M/net/unsigned.ko" "$(unsigned_modules "$T/mods" | sort | paste -sd'|')"
+rm "$M/net/unsigned.ko" "$M/drivers/gpu/no-newline.ko"
+eq "unsigned modules: none" "" "$(unsigned_modules "$T/mods")"
+rm -rf "$T/mods"
+unset M
+eq "build.sh checks vmlinuz with deb_has and every module's signature" "1 1 1" \
+	"$(grep -c '^deb_has "$BUILD/linux-image-${RELEASE}_${RELEASE}_arm64.deb" "/boot/vmlinuz-$RELEASE" ||$' scripts/build.sh) $(grep -c '^UNSIGNED=$(unsigned_modules "$MODULES" | wc -l)$' scripts/build.sh) $(grep -c '^\[\[ $UNSIGNED -eq 0 \]\] || die' scripts/build.sh)"
 
 # --- build.sh's own config line ------------------------------------------------------------------
 eq "release config" 'CONFIG_VERSION_SIGNATURE="n1x-kernel-ubuntu 7.0.0-2027.28-n1x1"' "$(release_config 7.0.0-2027.28-n1x1)"

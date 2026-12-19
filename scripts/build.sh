@@ -110,8 +110,14 @@ DEB_BUILD_PROFILES=pkg.linux-n1x.nokerneldbg \
 	make -C "$SRC" O="$OBJ" -j"$JOBS" ARCH=arm64 KERNELRELEASE="$RELEASE" \
 	KDEB_PKGVERSION="$RELEASE" KDEB_SOURCENAME=linux-n1x bindeb-pkg
 [[ $(cat "$OBJ/include/config/kernel.release") == "$RELEASE" ]] || die "kernel release is not $RELEASE"
-dpkg-deb -c "$BUILD/linux-image-${RELEASE}_${RELEASE}_arm64.deb" | grep -q " ./boot/vmlinuz-$RELEASE\$" ||
+deb_has "$BUILD/linux-image-${RELEASE}_${RELEASE}_arm64.deb" "/boot/vmlinuz-$RELEASE" ||
 	die "linux-image-$RELEASE has no /boot/vmlinuz-$RELEASE"
+# modules_install skips a module's signature, without failing, when Canonical's sign-module
+# script can't run; the kernel then taints itself on loading it.
+MODULES=$OBJ/debian/linux-image-$RELEASE/lib/modules
+[[ -d $MODULES ]] || die "no $MODULES (where bindeb-pkg puts linux-image-$RELEASE's modules)"
+UNSIGNED=$(unsigned_modules "$MODULES" | wc -l)
+[[ $UNSIGNED -eq 0 ]] || die "$UNSIGNED modules in linux-image-$RELEASE are not signed (see the SIGN lines above)"
 
 # NVIDIA: the driver is Ubuntu's nvidia-dkms-<branch>-open, which install.sh installs and DKMS
 # builds for this kernel. Our patched DKMS package (scripts/nvidia-dkms.sh) is parked: not built.
