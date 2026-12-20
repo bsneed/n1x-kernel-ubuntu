@@ -30,15 +30,21 @@ eq "dkms.conf: the user space version it wants, no placeholder left" '1|' \
 # (/usr/src/nvidia-620.85.02/dkms.conf, as packaged): each file sourced in bash as DKMS does.
 mkdir -p "$T/dkbin" && printf '#!/bin/sh\necho 32\n' >"$T/dkbin/nproc" && printf '#!/bin/sh\necho "ii 620.85.02-0ubuntu1"\n' >"$T/dkbin/dpkg-query"
 chmod +x "$T/dkbin/nproc" "$T/dkbin/dpkg-query"
-# dkconf FILE: its build directives, one per line; the patch for Ubuntu's 7.0 build fix as "PATCH dma MATCH".
+# dkconf FILE: its build directives, one per line, and each patch DKMS applies for our kernel
+# (EGB-01: a new one of Ubuntu's fails the comparison below) as "PATCH NAME MATCH", NAME
+# without Ubuntu's buildfix_kernel_ or our ubuntu- prefix (nvidia-dkms/patches).
 dkconf() {
 	env -i PATH="$T/dkbin:/usr/bin:/bin" bash -c 'kernelver=7.0.0-2027.28-n1x1 kernel_source_dir=/lib/modules/7.0.0-2027.28-n1x1/build
 		. "$1"
 		printf "MAKE %s\nCLEAN %s\nAUTOINSTALL %s\n" "${MAKE[0]}" "$CLEAN" "$AUTOINSTALL"
 		for i in 0 1 2 3 4 5; do printf "MODULE %s %s %s\n" "$i" "${BUILT_MODULE_NAME[$i]-}" "${DEST_MODULE_LOCATION[$i]-}"; done
-		for i in "${!PATCH[@]}"; do [[ ${PATCH[$i]} != *7.0-dma[-_]buf[-_]invalidate[-_]mappings* ]] || printf "PATCH dma %s\n" "${PATCH_MATCH[$i]}"; done' _ "$1"
+		for ((i = 0; i < ${#PATCH[@]}; i++)); do
+			[[ ${PATCH[$i]} && (! ${PATCH_MATCH[$i]} || $kernelver =~ ${PATCH_MATCH[$i]}) ]] || continue
+			n=${PATCH[$i]%.patch} && n=${n#buildfix_kernel_} && n=${n#ubuntu-}
+			printf "PATCH %s %s\n" "${n//_/-}" "${PATCH_MATCH[$i]}"
+		done' _ "$1"
 }
-eq "dkms.conf: make line, modules, destination and the 7.0 build fix's kernels are Ubuntu's" \
+eq "dkms.conf: make line, modules, destination, and the patches for our kernel (the 7.0 build fix) are Ubuntu's" \
 	"$(dkconf tests/fixtures/nvidia-dkms-620-open-620.85.02.dkms.conf)" \
 	"$(dkconf "$T/dkms.conf")"
 eq "dkms.conf: ... which builds 32 jobs as 16, with our kernel's headers" "1" \
@@ -95,14 +101,38 @@ sed -i 's|^cat .*|echo "620.85.02-0ubuntu0.26.04.1"|' "$P/bin/dpkg-query" && st 
 eq "postrm: hands n1x kernels without a driver back to Ubuntu's, under arm64" \
 	"0|install 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/620.85.02, $N2, arm64: installed" "$(pk postrm remove)"
 : >"$P/log" && : >"$P/status" && echo 10 >"$P/rc-build-620.85.02"
-eq "postrm: Ubuntu's fails to build: warns, succeeds" "0|install 620.85.02 $N1 arm64|install 620.85.02 $N2 arm64||2" \
-	"$(pk postrm remove)|$(grep -c "WARNING: nvidia/620.85.02 did not install for 7.0.0-2027.28-n1x[12], which has no NVIDIA driver now" "$P/out")"
+# EGA-02: each n1x kernel it leaves with no driver gets the hook's no-driver warning (nodriver).
+nodrv() { echo "n1x-nvidia-dkms-620-open: WARNING: $1: no NVIDIA driver for $2, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Boot Canonical's kernel from GRUB's Advanced options until this is fixed. $3"; }
+nwarns() { grep -c '^n1x-nvidia-dkms-620-open: WARNING: ' "$P/err"; }
+eq "postrm: Ubuntu's fails to build: warns for each kernel, what that means and the way out; succeeds" "0|install 620.85.02 $N1 arm64|install 620.85.02 $N2 arm64||1|1|2" \
+	"$(pk postrm remove)|$(for k in "$N1" "$N2"; do grep -cxF "$(nodrv "nvidia/620.85.02 did not install for $k (exit 10)" "$k" "See $P/dkms/nvidia/620.85.02/build/make.log; once that is fixed: sudo dkms install -m nvidia -v 620.85.02 -k $k -a arm64")" "$P/err"; done | paste -sd'|')|$(nwarns)"
 : >"$P/log" && rm "$P/rc-build-620.85.02"
 eq "postrm: not on purge or upgrade" "0|||0||" "$(pk postrm purge)|$(pk postrm upgrade)"
-rm -r "$P/dkms/nvidia/620.85.02"
-eq "postrm: Ubuntu's DKMS module not there: nothing" "0||" "$(pk postrm remove)"
+st 620.85.02 "$N1" arm64 installed
+eq "postrm: Ubuntu's installed already on one kernel: hands back the other only, no warning" "0|install 620.85.02 $N2 arm64|0" "$(pk postrm remove | cut -d'|' -f1)|$(paste -sd'|' "$P/log")|$(nwarns)"
+: >"$P/log" && : >"$P/status" && rm -r "$P/dkms/nvidia/620.85.02"
+eq "postrm: Ubuntu's DKMS module not there: no install; warns for each n1x kernel, not Canonical's; succeeds" "0|||1|1|2" \
+	"$(pk postrm remove)|$(for k in "$N1" "$N2"; do grep -cxF "$(nodrv "DKMS has no Ubuntu nvidia 620.85.02 to hand $k back to" "$k" "Ubuntu's driver: sudo apt install nvidia-dkms-620-open")" "$P/err"; done | paste -sd'|')|$(nwarns)"
+rm -r "$P/modules/$N2/build"
+eq "postrm: ... and a kernel without headers: says to install them too" "0|||1|1|2" \
+	"$(pk postrm remove)|$(grep -cxF "$(nodrv "DKMS has no Ubuntu nvidia 620.85.02 to hand $N1 back to" "$N1" "Ubuntu's driver: sudo apt install nvidia-dkms-620-open")" "$P/err")|$(grep -cxF "$(nodrv "no headers for $N2, and DKMS has no Ubuntu nvidia 620.85.02 to hand it back to" "$N2" "Ubuntu's driver: sudo apt install linux-headers-$N2 nvidia-dkms-620-open")" "$P/err")|$(nwarns)"
+mkdir -p "$P/dkms/nvidia/620.85.02/source"
+eq "postrm: Ubuntu's there, a kernel without headers: hands back the other; warns for that one, with the way out" "0|install 620.85.02 $N1 arm64|1|1" \
+	"$(pk postrm remove | cut -d'|' -f1)|$(paste -sd'|' "$P/log")|$(grep -cxF "$(nodrv "no headers for $N2" "$N2" "Install them, then Ubuntu's driver: sudo apt install linux-headers-$N2, then sudo dkms install -m nvidia -v 620.85.02 -k $N2 -a arm64")" "$P/err")|$(nwarns)"
+rm -r "$P/modules/$N2/kernel" && mkdir -p "$P/modules/$N2/build/include"
+: >"$P/log" && : >"$P/status"
+eq "postrm: headers left of a removed kernel (no kernel/): not a kernel" "0|install 620.85.02 $N1 arm64|0" "$(pk postrm remove | cut -d'|' -f1)|$(paste -sd'|' "$P/log")|$(nwarns)"
+: >"$P/log" && : >"$P/status"
 sed -i 's|^echo .*|exit 1|' "$P/bin/dpkg-query"
-eq "postrm: no user space: nothing" "0||" "$(pk postrm remove)"
+eq "postrm: no user space: no install; warns, succeeds" "0|||1|1" \
+	"$(pk postrm remove)|$(grep -cxF "$(nodrv "DKMS has no Ubuntu nvidia to hand $N1 back to" "$N1" "Ubuntu's driver: sudo apt install nvidia-dkms-620-open")" "$P/err")|$(nwarns)"
+rm "$P/bin/dkms"
+eq "postrm: no dkms: nothing" "0|||0" "$(pk postrm remove)|$(nwarns)"
+# The package scripts run without the repository, so each has its own copy of the text.
+nodriver_of() { sed -n '/^nodriver() {$/,/^}$/p' "$T/nvs/$1"; } # nodriver_of SCRIPT: its nodriver()
+eq "postrm's no-driver warning is kernel-postinst's" "$(nodriver_of kernel-postinst)" "$(nodriver_of postrm)"
+eq "... which both have" "3 3" "$(nodriver_of kernel-postinst | wc -l) $(nodriver_of postrm | wc -l)"
+unset -f nodrv nwarns nodriver_of
 
 # --- A-01: an upgrade of ours (620.85.02-n1x1 to -n1x2) whose build fails ---------------------------
 # dpkg runs the old prerm (upgrade), unpacks, then the new postinst (configure). Ours was the

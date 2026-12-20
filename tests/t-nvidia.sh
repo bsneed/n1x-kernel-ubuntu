@@ -131,17 +131,28 @@ eq "our package doesn't count as the user space" 620.85.02-0ubuntu0.26.04.1 \
 	"$({ cat "$T/rtx24"; echo n1x-nvidia-dkms-620-open=620.73.04-n1x9; } | nvidia_userspace_version 620)"
 eq "unpatched note" "patches/nvidia/0009 is not applied: the NVIDIA user space is 620.85.03 and n1x-nvidia-dkms-620-open is for 620.85.02, so DKMS uses Ubuntu's unpatched driver (USB-C outputs show as Unknown-N). Rebuild it: docs/rebase.md" \
 	"$(nvidia_unpatched_note 620 620.85.03 620.85.02-n1x1)"
-ps() { nvidia_patch_status 620 "$@" | cut -d' ' -f1; } # ps ARGS: the verdict only
+# ps ARGS [BUILDS]: the verdict only; this checkout builds ours for BUILDS (620.85.02 without).
+ps() { nvidia_patch_status 620 "${@:1:6}" "${7:-620.85.02}" | cut -d' ' -f1; }
 eq "0009: ours active, nvidia_drm the installed one" OK "$(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K A A)"
 eq "0009: ours active, nvidia_drm not loaded" OK "$(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K '' A)"
 eq "0009: ours active, another nvidia_drm running" WARN "$(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K B A)"
 eq "0009: ours not installed" WARN "$(ps 620.85.02 '' 620.85.02 K A A)"
+eq "0009: ours not installed, this checkout's for the user space: install.sh installs it" \
+	"WARN patches/nvidia/0009 is not applied: n1x-nvidia-dkms-620-open is not installed (sudo bash scripts/install.sh)" \
+	"$(nvidia_patch_status 620 620.85.02 '' 620.85.02 K A A 620.85.02)"
+# EGA-01: install.sh installs ours only for the user space it is for, so running it does nothing.
+eq "0009: ours not installed, this checkout's for another user space: needs a rebuild" \
+	"WARN patches/nvidia/0009 is not applied: n1x-nvidia-dkms-620-open is not installed, and this checkout builds it for 620.85.02, not for the NVIDIA user space 620.85.03, so DKMS uses Ubuntu's unpatched driver (USB-C outputs show as Unknown-N). Rebuild it: docs/rebase.md" \
+	"$(nvidia_patch_status 620 620.85.03 '' 620.85.03 K A A 620.85.02)"
+eq "0009: ... or an older one" yes "$(nvidia_patch_status 620 620.73.04 '' 620.73.04 K A A 620.85.02 | grep -q 'builds it for 620.85.02, not for the NVIDIA user space 620.73.04, .* Rebuild it: docs/rebase.md$' && echo yes)"
+eq "0009: ours installed: the version installed counts, not this checkout's" "WARN OK" \
+	"$(ps 620.85.03 620.85.02-n1x1 620.85.03 K A A 620.85.03) $(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K A A 620.85.03)"
 eq "0009: user space moved on" WARN "$(ps 620.85.03 620.85.02-n1x1 620.85.03 K A A)"
 eq "0009: user space moved back" WARN "$(ps 620.73.04 620.85.02-n1x1 620.73.04 K A A)"
 eq "0009: ours matches, Ubuntu's active" FAIL "$(ps 620.85.02 620.85.02-n1x1 620.85.02 K A A)"
 eq "0009: ours matches, nothing active" FAIL "$(ps 620.85.02 620.85.02-n1x1 '' K A A)"
 eq "0009: ours matches, two active" FAIL "$(ps 620.85.02 620.85.02-n1x1 $'620.85.02\n620.85.02-n1x1' K A A)"
-eq "0009: no user space, no line" "" "$(nvidia_patch_status 620 '' 620.85.02-n1x1 620.85.02-n1x1 K A A)"
+eq "0009: no user space, no line" "" "$(nvidia_patch_status 620 '' 620.85.02-n1x1 620.85.02-n1x1 K A A 620.85.02)$(nvidia_patch_status 620 '' '' '' K A A 620.85.02)"
 unset -f ps
 
 # --- what DKMS has the nvidia module for, besides our kernels ------------------------------------

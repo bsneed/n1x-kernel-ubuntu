@@ -112,6 +112,10 @@ eq "check: after a user space bump, the driver checks pass and 0009's line warns
 # As Ubuntu leaves it: the old version's firmware package stays until apt autoremove.
 echo "ii nvidia-firmware-620-620.85.02=620.85.02-0ubuntu0.26.04.1" >>"$FLOW/dpkg-db"
 eq "check: ... with the old version's firmware package left by the update: the same" "$c" "$(chk)"
+# EGA-01: Ubuntu moved the user space before install.sh first ran, so it installed Ubuntu's only.
+sed -i "/ $FLOW_PKG=/d" "$FLOW/dpkg-db" && echo "nvidia/620.85.03, $R, arm64: installed" >"$FLOW/dkms-status"
+eq "check: ... and our package never installed: 0009's line says to rebuild it, not to run install.sh" "0|yes|Result: 12 OK, 1 WARN, 0 FAIL" \
+	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "WARN patches/nvidia/0009 is not applied: $FLOW_PKG is not installed, and this checkout builds it for 620.85.02, not for the NVIDIA user space 620.85.03, so DKMS uses Ubuntu's unpatched driver (USB-C outputs show as Unknown-N). Rebuild it: docs/rebase.md")|${c##*|}")"
 healthy && echo "nvidia/620.85.02, $R, arm64: installed" >"$FLOW/dkms-status"
 eq "check: our package matches the user space but Ubuntu's build is active: fails" "1|yes" \
 	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "FAIL $FLOW_PKG $FLOW_OURS matches the NVIDIA user space, but DKMS's nvidia for $R is 620.85.02, not ours: patches/nvidia/0009 is not applied (sudo bash scripts/install.sh)")")"

@@ -60,6 +60,7 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 				r=$o/../root-$p && rm -rf "$r" && mkdir -p "$r/DEBIAN" "$r/boot"
 				printf 'Package: linux-%s-%s\nVersion: %s\nArchitecture: arm64\nMaintainer: t <t@t>\nDescription: t\n' "$p" "$kr" "$kr" >"$r/DEBIAN/control"
 				[[ $p != image ]] || echo k >"$r/boot/vmlinuz-$kr"
+				[[ $p != headers ]] || { mkdir -p "$r/usr/src/linux-headers-$kr/include/config" && echo "$kr" >"$r/usr/src/linux-headers-$kr/include/config/kernel.release"; }
 				dpkg-deb --root-owner-group -Zgzip --build "$r" "$o/../linux-$p-${kr}_${kr}_arm64.deb" >/dev/null
 			done
 		EOF
@@ -201,6 +202,16 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 	git -C "$B" -c user.name=t -c user.email=t@t commit -qam dma
 	eq "nvidia: a 7.0 build fix that doesn't apply to the test build stops it, before make" "1|1|0|" \
 		"$(bf)|$(grep -c '^ERROR: nvidia-dkms/patches/ubuntu-7.0-dma-buf-invalidate-mappings.patch does not apply$' "$FLOW/out")|$(flow_log | grep -c 'make nvidia')|$(ls "$B/out")"
+	# EGB-01: the test build applies what dkms.conf's PATCH[] lists for the test kernel, as DKMS does.
+	bf_setup && printf -- '--- /dev/null\n+++ b/kernel-open/new.c\n@@ -0,0 +1 @@\n+int n;\n' >"$B/nvidia-dkms/patches/ubuntu-new.patch"
+	printf -- '--- a/kernel-open/drm.c\n+++ b/kernel-open/drm.c\n@@ -1 +1 @@\n-int nope;\n+int y;\n' >"$B/nvidia-dkms/patches/ubuntu-old.patch"
+	printf 'PATCH[1]="ubuntu-new.patch"\nPATCH_MATCH[1]="^7\\.0\\."\nPATCH[2]="ubuntu-old.patch"\nPATCH_MATCH[2]="^5\\."\n' >>"$B/nvidia-dkms/dkms.conf"
+	git -C "$B" add -A && git -C "$B" -c user.name=t -c user.email=t@t commit -qm new
+	eq "nvidia: the test build applies each patch dkms.conf lists for the test kernel, not the others" "0|applied ubuntu-7.0-dma-buf-invalidate-mappings.patch (dkms.conf, for $R)|applied ubuntu-new.patch (dkms.conf, for $R)" \
+		"$(bf)|$(grep '^applied ubuntu' "$FLOW/out" | paste -sd'|')"
+	bf_setup && printf 'PATCH[1]="ubuntu-gone.patch"\n' >>"$B/nvidia-dkms/dkms.conf" && git -C "$B" -c user.name=t -c user.email=t@t commit -qam gone
+	eq "nvidia: a PATCH[] that nvidia-dkms/patches doesn't have stops it, before make" "1|1|0|" \
+		"$(bf)|$(grep -c "^ERROR: dkms.conf's PATCH\[\] names ubuntu-gone.patch, which nvidia-dkms/patches does not have$" "$FLOW/out")|$(flow_log | grep -c 'make nvidia')|$(ls "$B/out")"
 	bf_setup && touch "$FLOW/fail-nvidia-make"
 	eq "nvidia: a test build that fails stops it, and out/ stays empty" "1|$NVM|1|" \
 		"$(bf)|$(flow_log | cut -d'|' -f4)|$(grep -c "^ERROR: NVIDIA modules do not build against" "$FLOW/out")|$(ls "$B/out")"

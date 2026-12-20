@@ -23,10 +23,11 @@
 # rebuilt on it; it says so when that is not what GRUB will do.
 # The apt transaction is simulated first; the install stops before changing anything if apt
 # can't do it, would remove or change any other installed package, or would install NVIDIA
-# packages of another version. If our kernel ends up without the NVIDIA driver, it is taken off
-# again; one that was installed before stays, with the driver our package's hook left it (Ubuntu's
-# when ours fails), and install.sh says which. It refuses a machine with an install of the 7.3
-# kernels (7.3.6-n1x10 and before).
+# packages of another version. If a kernel this run installs ends up without the NVIDIA driver
+# chosen for it (ours, or Ubuntu's when ours is not for the user space), it is taken off again,
+# even when our package's hook gave it Ubuntu's instead (when ours fails); one that was installed
+# before stays, with the driver the hook left it, and install.sh says which. It refuses a machine
+# with an install of the 7.3 kernels (7.3.6-n1x10 and before).
 # Remove: sudo bash scripts/install.sh --remove   (purges our kernel and NVIDIA packages,
 #         Ubuntu's nvidia-dkms-<branch>-open if install.sh installed it, and what it wrote)
 # Run with: sudo bash scripts/install.sh [--debs DIR] | --remove
@@ -127,9 +128,16 @@ do_install() {
 		die "the apt transaction failed (see above); fix that and run install.sh again"
 	fi
 	if ! nvidia_for_release "$target"; then
-		[[ $fresh -eq 1 ]] || die "the NVIDIA $target driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$target/build/make.log). $(nvidia_left_note). Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
+		local why="the NVIDIA $target driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$target/build/make.log)"
+		[[ $fresh -eq 1 ]] || die "$why. $(nvidia_left_note). Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
+		# A new kernel without the driver chosen for it goes, even with another one (Ubuntu's,
+		# which the hook gives it when ours fails): this install was for that driver.
+		local other
+		other=$(nvidia_installed_version "$RELEASE")
+		[[ $other != "$target" ]] || other=
 		install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"
-		die "the NVIDIA $target driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$target/build/make.log), and the N1x has no other display driver. Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
+		[[ -z $other ]] || die "$why. install.sh took $RELEASE off again rather than leave it on DKMS's nvidia/$other, which is not the driver this install is for$([[ $other == *-n1x* ]] || echo " (Ubuntu's, without $NVIDIA_N1X_PATCHES)"). Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
+		die "$why, and the N1x has no other display driver. Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
 	fi
 	early_load_drop
 	# 26.04's update-initramfs is dracut's. Its initramfs leaves the NVIDIA modules out (on

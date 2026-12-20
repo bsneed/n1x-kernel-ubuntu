@@ -4,6 +4,9 @@
 # Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # literal install.sh and apt text in single quotes
+# lib-steps.sh uses lib-nvidia.sh's and lib-install.sh's helpers, as install.sh sources them.
+. scripts/lib-nvidia.sh
+. scripts/lib-install.sh
 . scripts/lib-steps.sh
 RELEASE=7.0.0-2027.28-n1x1 TMP=$T/steps-tmp APT=(apt-get -y) BOOT_ROOT=$T/steps-boot
 mkdir -p "$TMP" "$BOOT_ROOT"

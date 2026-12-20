@@ -32,14 +32,15 @@ pk_install() {
 	mv "$P/kernel-postinst" "$P/hook" && mv "$P/kernel-prerm" "$P/rmhook"
 }
 
-# pk_setup KERNEL...: kernels with headers in $P/modules, our version added to DKMS, no build.
+# pk_setup KERNEL...: kernels with headers in $P/modules (kernel/, the image's, and
+# build/include, the headers'), our version added to DKMS, no build.
 pk_setup() {
 	rm -rf "$P" && mkdir -p "$P/bin" "$P/tools" "$P/dkms/nvidia/$O/source"
 	: >"$P/log" && : >"$P/status"
 	local k t
 	# The scripts run on $P/bin (stand-ins) and $P/tools only: never the host's dkms.
 	for t in cat grep mv sed sort tail; do ln -s "$(type -P "$t")" "$P/tools/$t"; done
-	for k; do mkdir -p "$P/modules/$k/build/include"; done
+	for k; do mkdir -p "$P/modules/$k/kernel" "$P/modules/$k/build/include"; done
 	# dkms ACTION [-m M] [-v V] [-k K] [-a A] [--all], or dkms status [-m M] [-v V] [-k K].
 	# Each action is logged as "ACTION V [K] [A] [--all]". Like dkms 3.2.2: remove and unbuild act
 	# on the build of -k K (-a A, or every architecture) or, with --all, on every build; with

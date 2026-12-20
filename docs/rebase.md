@@ -238,8 +238,9 @@ When Ubuntu updates NVIDIA 620 (`nvidia-kernel-common-620` and the rest, 620.85.
 `apt full-upgrade` takes it as usual and DKMS builds Ubuntu's `nvidia-dkms-620-open` 620.85.03
 for our kernel, so it boots with a matching driver, but without `patches/nvidia/0009`:
 `check.sh` warns `patches/nvidia/0009 is not applied: the NVIDIA user space is 620.85.03 and
-n1x-nvidia-dkms-620-open is for 620.85.02`. To get 0009 back, rebuild our package on that
-version:
+n1x-nvidia-dkms-620-open is for 620.85.02` (or, where `install.sh` never installed ours, `...
+is not installed, and this checkout builds it for 620.85.02, not for the NVIDIA user space
+620.85.03`). To get 0009 back, rebuild our package on that version:
 
 1. Download NVIDIA's tarball and its published SHA-256, in an empty directory outside the
    checkout (in the checkout it would be an untracked file: the package would record a `-dirty`
@@ -269,9 +270,14 @@ version:
      installed in `/usr/src/nvidia-$NV/` (from `debian/dkms_nvidia_open.conf` and
      `debian/open-kernel/patches/` of Ubuntu's `nvidia-graphics-drivers-620` source package).
      Compare its patches with `nvidia-dkms/patches/` (theirs have no `kernel-open/` in their
-     paths), and carry over each one whose `PATCH_MATCH` takes our kernels. Copy its `dkms.conf`
+     paths), and carry over each one whose `PATCH_MATCH` takes our kernels (or that has none):
+     put it in `nvidia-dkms/patches/` as `ubuntu-<its name without buildfix_kernel_, _ as ->`,
+     with `kernel-open/` in its paths, and give it a `PATCH[n]`/`PATCH_MATCH[n]` pair in
+     `nvidia-dkms/dkms.conf`, with Ubuntu's `PATCH_MATCH`. DKMS applies only what `PATCH[]`
+     lists, and so does step 4's test build, for its kernel. Copy its `dkms.conf`
      to `$R/tests/fixtures/nvidia-dkms-620-open-$NV.dkms.conf`, delete the old one, and point
-     `tests/t-nvidia-pkg.sh` at it: it checks that `nvidia-dkms/dkms.conf` builds as Ubuntu's.
+     `tests/t-nvidia-pkg.sh` at it: it checks that `nvidia-dkms/dkms.conf` builds as Ubuntu's,
+     with the same patches for our kernels, so one not carried over fails it.
 4. `cd "$R"`, `bash tests/run.sh`, then commit, so the package records a clean commit. A full
    `scripts/build.sh` rebuilds the kernel too, and a kernel built from another commit is other
    files under the same version, which `install.sh` refuses (raise `N1X_REVISION` then, for a

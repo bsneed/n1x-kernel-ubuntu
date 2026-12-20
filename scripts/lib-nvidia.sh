@@ -182,17 +182,21 @@ nvidia_unpatched_note() {
 		"$NVIDIA_N1X_PATCHES" "$2" "$(n1x_nvidia_pkg "$1")" "${3%-n1x*}"
 }
 
-# nvidia_patch_status BRANCH USERSPACE OURS ACTIVE KERNEL LOADED INSTALLED: check.sh's verdict
-# on our NVIDIA package, as one line "OK|WARN|FAIL message". USERSPACE: the user space's
+# nvidia_patch_status BRANCH USERSPACE OURS ACTIVE KERNEL LOADED INSTALLED BUILDS: check.sh's
+# verdict on our NVIDIA package, as one line "OK|WARN|FAIL message". USERSPACE: the user space's
 # upstream version; OURS: our package's installed version (empty: not installed); ACTIVE: the
 # version(s) of DKMS's nvidia installed for KERNEL, one per line; LOADED and INSTALLED: the
-# srcversion of the running and of the installed nvidia_drm (0009 changes it). Prints nothing
-# without a USERSPACE (check.sh has failed on that already).
+# srcversion of the running and of the installed nvidia_drm (0009 changes it); BUILDS: the
+# NVIDIA version this checkout builds ours for (NVIDIA_VERSION). Prints nothing without a
+# USERSPACE (check.sh has failed on that already).
 nvidia_patch_status() {
-	local branch=$1 us=$2 ours=$3 active=$4 k=$5 loaded=$6 inst=$7 pkg
+	local branch=$1 us=$2 ours=$3 active=$4 k=$5 loaded=$6 inst=$7 builds=$8 pkg
 	pkg=$(n1x_nvidia_pkg "$branch")
 	[[ -n $us ]] || return 0
-	if [[ -z $ours ]]; then
+	if [[ -z $ours && $builds != "$us" ]]; then
+		# install.sh installs ours only for the user space it is for: a rebuild comes first.
+		echo "WARN $NVIDIA_N1X_PATCHES is not applied: $pkg is not installed, and this checkout builds it for $builds, not for the NVIDIA user space $us, so DKMS uses Ubuntu's unpatched driver (USB-C outputs show as Unknown-N). Rebuild it: docs/rebase.md"
+	elif [[ -z $ours ]]; then
 		echo "WARN $NVIDIA_N1X_PATCHES is not applied: $pkg is not installed (sudo bash scripts/install.sh)"
 	elif [[ ${ours%-n1x*} != "$us" ]]; then
 		echo "WARN $(nvidia_unpatched_note "$branch" "$us" "$ours")"

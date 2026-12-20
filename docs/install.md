@@ -58,16 +58,16 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
    if ours excludes itself and the kernel has no NVIDIA build, it installs Ubuntu's newest
    instead. If ours fails to build or install, the hook warns, with DKMS's `make.log` and the
    command to run it again, and gives the kernel Ubuntu's newest (or keeps the build it has), so
-   the kernel boots with a driver, without 0009, if Ubuntu's builds; if that fails too, it has
-   none, and the hook says so and how to boot Canonical's kernel. It never fails the kernel's or
+   the kernel boots with a driver, without 0009, if Ubuntu's builds; if that fails too (or does
+   not build there either), it has none, and the hook says so and how to boot Canonical's kernel. It never fails the kernel's or
    our package's installation: a failed postinst would leave apt half-configured until it is
    fixed, and nothing of ours may block Ubuntu's upgrades. Our package's postinst runs
    the hook on `abort-upgrade` too, so a failed upgrade of our package (its new version's
    `preinst` failing, say) restores the old version's build. Then `install.sh` checks that DKMS
    installed the driver it expects for our kernel, as `modinfo` sees it, under `updates/dkms`.
    If the apt transaction or that check fails, it purges the kernel packages it installed in
-   this run, so GRUB doesn't boot a kernel without a display driver, takes off what DKMS built
-   for it, and stops. A kernel installed before stays, and `install.sh` says which driver it has
+   this run, so GRUB doesn't boot a kernel without the driver it was installed for (with none,
+   or with Ubuntu's where ours failed), takes off what DKMS built for it, and stops. A kernel installed before stays, and `install.sh` says which driver it has
    now (Ubuntu's, DKMS's build from before, or none) and how to go back to Canonical's kernel.
    Headers installed after their image, in a later run of apt, get no NVIDIA build: the headers
    package has no maintainer scripts, so nothing runs the hook. The image's hook says so; run
@@ -182,4 +182,6 @@ running kernel: reboot then. It also refuses a 7.3 install, as `install.sh` does
 - **Our NVIDIA package alone**: `sudo apt purge n1x-nvidia-dkms-620-open` takes its builds off
   every kernel and hands each n1x kernel that is left without one to Ubuntu's
   `nvidia-dkms-620-open` at the user space's version (DKMS builds it there), so our kernel keeps
-  a driver, without 0009.
+  a driver, without 0009. A kernel it can't hand back (no headers, Ubuntu's package not
+  installed at that version, or its build fails) is left without one: the removal warns, as the
+  hook does, and says what to install.

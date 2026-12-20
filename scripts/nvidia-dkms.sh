@@ -76,8 +76,15 @@ if [[ -n $TEST_KERNEL ]]; then
 	msg "Test-building the NVIDIA modules against $TEST_KERNEL"
 	rm -rf "$WORK/test"
 	cp -a "$TREE" "$WORK/test"
-	apply_patch "$WORK/test" "$REPO/nvidia-dkms/patches/ubuntu-7.0-dma-buf-invalidate-mappings.patch" ||
-		die "nvidia-dkms/patches/ubuntu-7.0-dma-buf-invalidate-mappings.patch does not apply"
+	# The patches DKMS applies for this kernel (dkms.conf's PATCH[] and PATCH_MATCH[]), as DKMS does.
+	TEST_RELEASE=$(cat "$TEST_KERNEL/include/config/kernel.release" 2>/dev/null) && [[ -n $TEST_RELEASE ]] ||
+		die "$TEST_KERNEL has no include/config/kernel.release (not a kernel's headers?)"
+	TEST_PATCHES=$(dkms_patches "$TREE/dkms.conf" "$TEST_RELEASE") || die "cannot read dkms.conf's patches"
+	for p in $TEST_PATCHES; do
+		[[ -f $WORK/test/patches/$p ]] || die "dkms.conf's PATCH[] names $p, which nvidia-dkms/patches does not have"
+		apply_patch "$WORK/test" "$WORK/test/patches/$p" || die "nvidia-dkms/patches/$p does not apply"
+		echo "applied $p (dkms.conf, for $TEST_RELEASE)"
+	done
 	make -C "$WORK/test" -j"$JOBS" modules SYSSRC="$TEST_KERNEL" SYSOUT="$TEST_KERNEL" \
 		IGNORE_CC_MISMATCH=1 IGNORE_XEN_PRESENCE=1 NV_EXCLUDE_BUILD_MODULES='' >"$WORK/test.log" 2>&1 ||
 		{ tail -50 "$WORK/test.log"; die "NVIDIA modules do not build against $TEST_KERNEL"; }

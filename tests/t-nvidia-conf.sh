@@ -42,14 +42,17 @@ for k in "$CAN" 7.0.0-2028-nvidia-bos 7.3.6-n1x10 7.0.0-2027.28-n1x1-dbg; do
 	eq "ours: not for $k" skip "$(dk 620.85.02-n1x1 "$k" arm64 "$C/ours.conf")"
 done
 eq "ours: not under aarch64 (the kernel's DKMS hook)" skip "$(dk 620.85.02-n1x1 "$N1X" aarch64 "$C/ours.conf")"
-for st in 'ii 620.85.02-0ubuntu0.26.04.7' 'iU 620.85.02-0ubuntu0.26.04.1' 'iF 620.85.02-0ubuntu1' \
-	'hi 620.85.02-0ubuntu0.26.04.1' 'ii 1:620.85.02-0ubuntu1' 'ii 620.85.02' 'iiR620.85.02-0ubuntu1'; do
+# nvidia-kernel-common-620's states in which ours builds, and those in which it skips.
+US_BUILDS=('ii 620.85.02-0ubuntu0.26.04.7' 'iU 620.85.02-0ubuntu0.26.04.1' 'iF 620.85.02-0ubuntu1'
+	'hi 620.85.02-0ubuntu0.26.04.1' 'ii 1:620.85.02-0ubuntu1' 'ii 620.85.02' 'iiR620.85.02-0ubuntu1')
+US_SKIPS=('ii 620.85.03-0ubuntu0.26.04.1' 'iU 620.85.03-0ubuntu0.26.04.1' 'ii 620.73.04-0ubuntu0.26.04.1'
+	'ii 620.85.021-0ubuntu1' 'ii 620.85.0' 'rc 620.85.02-0ubuntu0.26.04.1' 'un ' 'pn '
+	'iH 620.85.02-0ubuntu1' 'in 620.85.02-0ubuntu1' 'garbage' '')
+for st in "${US_BUILDS[@]}"; do
 	us "$st"
 	eq "ours: builds with nvidia-kernel-common-620 '$st'" build "$(dk 620.85.02-n1x1 "$N1X" arm64 "$C/ours.conf")"
 done
-for st in 'ii 620.85.03-0ubuntu0.26.04.1' 'iU 620.85.03-0ubuntu0.26.04.1' 'ii 620.73.04-0ubuntu0.26.04.1' \
-	'ii 620.85.021-0ubuntu1' 'ii 620.85.0' 'rc 620.85.02-0ubuntu0.26.04.1' 'un ' 'pn ' \
-	'iH 620.85.02-0ubuntu1' 'in 620.85.02-0ubuntu1' 'garbage' ''; do
+for st in "${US_SKIPS[@]}"; do
 	us "$st"
 	eq "ours: skips with nvidia-kernel-common-620 '$st'" skip "$(dk 620.85.02-n1x1 "$N1X" arm64 "$C/ours.conf")"
 done
@@ -68,6 +71,23 @@ active "$N1X" 620.85.02-n1x1
 for a in arm64 aarch64; do
 	eq "fence: Ubuntu's 620.85.02 steps aside on an n1x kernel ($a) whose active build is ours of the same version" skip "$(dk 620.85.02 "$N1X" $a "$C/stock.conf" "$C/fence.conf")"
 done
+# EGB-02: the fence reads the user space as ours does. In each state, with ours active, Ubuntu's
+# 620.85.02 steps aside exactly where ours builds, so one of the two always builds.
+# fenced STATE RC: "OURS UBUNTU'S", as DKMS decides for 620.85.02-n1x1 and 620.85.02.
+fenced() {
+	us "$1" "$2"
+	echo "$(dk 620.85.02-n1x1 "$N1X" arm64 "$C/ours.conf" "$C/fence.conf") $(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
+}
+for st in "${US_BUILDS[@]}"; do
+	eq "fence: nvidia-kernel-common-620 '$st', ours active: ours builds, Ubuntu's steps aside" "build skip" "$(fenced "$st" 0)"
+done
+for st in "${US_SKIPS[@]}"; do
+	eq "fence: nvidia-kernel-common-620 '$st', ours active: ours skips, Ubuntu's builds" "skip build" "$(fenced "$st" 0)"
+done
+for st in 'ii 620.85.02-0ubuntu0.26.04.1' ''; do
+	eq "fence: dpkg-query fails, printing '$st', ours active: ours skips, Ubuntu's builds" "skip build" "$(fenced "$st" 1)"
+done
+us 'ii 620.85.02-0ubuntu0.26.04.1'
 # A-01: ours failed to build, or an upgrade of ours took its build off: Ubuntu's may take over.
 active "$N1X"
 eq "fence: Ubuntu's 620.85.02 builds on an n1x kernel ours is not installed on, our source there" build "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
@@ -112,5 +132,5 @@ eq "fence: ours still skips aarch64 and Canonical's kernel" "skip skip" \
 eq "fence: unset module_version is taken for Ubuntu's, without an error" skip "$(dk '' "$CAN" arm64 "$C/fence.conf")"
 # shellcheck disable=SC2016 # expanded by the inner bash
 eq "fence and ours: sourcing them prints nothing" "" "$(us 'ii 620.85.02-0ubuntu1'; env -i PATH="$C/bin:/usr/bin:/bin" bash -uc 'module_version=620.85.02 kernelver=x arch=arm64 kernel_source_dir=/x; . "$1"; . "$2"' _ "$C/ours.conf" "$C/fence.conf" 2>&1)"
-unset -f dk us active
-unset C N1X CAN a k st bad
+unset -f dk us active fenced
+unset C N1X CAN a k st bad US_BUILDS US_SKIPS

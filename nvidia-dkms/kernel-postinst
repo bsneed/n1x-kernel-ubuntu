@@ -76,7 +76,14 @@ src=0
 dkms install -m $M -v "$s" -k "$K" -a $A || src=$?
 case $src in
 0) ;;
-77) [ "$rc" -eq 77 ] || nodriver "/etc/dkms/nvidia.conf keeps nvidia/$s off $K" "It is from an older install.sh: sudo bash scripts/install.sh, in the checkout, writes the current one; then sudo $0 $K" ;;
+77)
+	# The current /etc/dkms/nvidia.conf lets Ubuntu's build wherever ours is not installed.
+	if [ "$rc" -ne 77 ]; then
+		nodriver "/etc/dkms/nvidia.conf keeps nvidia/$s off $K" "It is from an older install.sh: sudo bash scripts/install.sh, in the checkout, writes the current one; then sudo $0 $K"
+	else
+		nodriver "$why, and nvidia/$s does not build for $K either (exit 77)" "A BUILD_EXCLUSIVE_* setting of /usr/src/nvidia-$s/dkms.conf or /etc/dkms/nvidia.conf keeps it off; once that is fixed: sudo $0 $K"
+	fi
+	;;
 *) nodriver "nvidia/$s did not install for $K either (exit $src)" "See /var/lib/dkms/$M/$s/build/make.log; once that is fixed: sudo $0 $K" ;;
 esac
 exit 0

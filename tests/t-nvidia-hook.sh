@@ -18,7 +18,8 @@ eq "hook: Ubuntu's builds of the same NVIDIA version, any architecture, step asi
 eq "hook: ... and says so" 2 "$(grep -c "^dkms-n1x-nvidia: nvidia/620.85.02 (a.*) steps aside for $O on $N1$" "$P/out")"
 pk_setup "$N1" "$CAN" && st 620.85.02 "$CAN" arm64 installed
 eq "hook: Canonical's kernel is not touched" "0||nvidia/620.85.02, $CAN, arm64: installed" "$(pk hook "$CAN")"
-pk_setup "$N1"
+# EGB-03: each with headers, so that only the kernel pattern keeps the hook off them.
+pk_setup "$N1" 7.3.6-n1x10 "$N1-dbg"
 eq "hook: nor a 7.3 n1x kernel, nor a debug flavour" "0|||0||" "$(pk hook 7.3.6-n1x10)|$(pk hook "$N1-dbg")"
 pk_setup && mkdir -p "$P/modules/$N1"
 eq "hook: an n1x kernel without headers: nothing, and says so" "0||1" "$(pk hook "$N1" | cut -d'|' -f1-2)|$(grep -c "^dkms-n1x-nvidia: no headers for $N1, so no NVIDIA driver for it; install linux-headers-$N1, then run sudo $P/hook $N1$" "$P/err")"
@@ -41,8 +42,12 @@ eq "hook: ours skipped, no build: Ubuntu's newest version, under arm64" \
 pk_setup "$N1" && added 620.85.02 "$O" && echo 77 >"$P/rc-build-$O"
 eq "hook: ours skipped, Ubuntu's of the same version below it: Ubuntu's, not ours again" \
 	"0|build $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/$O: added|nvidia/620.85.02: added|0" "$(pk hook "$N1")|$(warns)"
+# EGB-04: the fence can't do that (it keeps Ubuntu's off only where ours is installed), but
+# Ubuntu's own dkms.conf could; the kernel then has no driver, and the hook says so.
 pk_setup "$N1" && added 620.85.02 && echo 77 >"$P/rc-build-$O" && echo 77 >"$P/rc-build-620.85.02"
-eq "hook: ... which skips too (fenced): nothing, success, no warning" "0|build $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02: added|0" "$(pk hook "$N1")|$(warns)"
+eq "hook: ... which skips too: success, and warns that the kernel has no driver, what that means, and the way out" \
+	"0|build $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02: added|1|1|0" \
+	"$(pk hook "$N1")|$(grep -cxF "dkms-n1x-nvidia: WARNING: nvidia/$O is not for $N1 (the NVIDIA user space is not 620.85.02), and nvidia/620.85.02 does not build for $N1 either (exit 77): $nodrv A BUILD_EXCLUSIVE_* setting of /usr/src/nvidia-620.85.02/dkms.conf or /etc/dkms/nvidia.conf keeps it off; once that is fixed: sudo $P/hook $N1" "$P/err")|$(warns)|$(grep -c 'older install.sh' "$P/err")"
 pk_setup "$N1" && added 620.85.02 && echo 77 >"$P/rc-build-$O" && echo 10 >"$P/rc-build-620.85.02"
 eq "hook: ... which fails: succeeds, and warns that the kernel has no driver, what that means, and the way out" "0|1" \
 	"$(pk hook "$N1" | cut -d'|' -f1)|$(grep -cxF "dkms-n1x-nvidia: WARNING: nvidia/620.85.02 did not install for $N1 either (exit 10): $nodrv See $P/dkms/nvidia/620.85.02/build/make.log; once that is fixed: sudo $P/hook $N1" "$P/err")"
@@ -91,7 +96,8 @@ eq "rmhook: an n1x kernel's builds, any version and architecture, are unbuilt; o
 	"0|unbuild $O $N1 arm64|unbuild 620.85.03 $N1 arm64|unbuild 620.85.02 $N1 aarch64|nvidia/620.85.02, $CAN, arm64: installed|nvidia/$O, $N2, arm64: installed" \
 	"$(pk rmhook "$N1" "/boot/vmlinuz-$N1")"
 eq "rmhook: ... and says so" 3 "$(grep -c "^dkms-n1x-nvidia: removing nvidia/[^ ]* (a[a-z0-9]*) for $N1$" "$P/out")"
-: >"$P/log"
+# EGB-03: each with a build, so that only the kernel pattern keeps the hook off them.
+: >"$P/log" && st "$O" 7.3.6-n1x10 arm64 installed && st "$O" "$N2-dbg" arm64 installed
 eq "rmhook: Canonical's kernel, a 7.3 n1x kernel, a debug flavour: nothing" "0||0||0|" \
 	"$(pk rmhook "$CAN" | cut -d'|' -f1-2)|$(pk rmhook 7.3.6-n1x10 | cut -d'|' -f1-2)|$(pk rmhook "$N2-dbg" | cut -d'|' -f1-2)"
 eq "rmhook: a kernel without builds: nothing" "0|" "$(pk rmhook "$N1" | cut -d'|' -f1-2)"

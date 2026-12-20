@@ -96,7 +96,7 @@ else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms unbuild nvidia
 ours=$(dpkg_installed | sed -n "s/^$(n1x_nvidia_pkg "$NVIDIA_BRANCH")=//p")
 active=$(nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$k" | awk '$3 == "installed" { print $1 }' | sort -u)
 s=$(nvidia_patch_status "$NVIDIA_BRANCH" "$(nvidia_dkms_version "$want")" "$ours" "$active" "$k" \
-	"$(cat "$SYS_MODULE/nvidia_drm/srcversion" 2>/dev/null)" "$(modinfo -F srcversion nvidia_drm 2>/dev/null)")
+	"$(cat "$SYS_MODULE/nvidia_drm/srcversion" 2>/dev/null)" "$(modinfo -F srcversion nvidia_drm 2>/dev/null)" "$NVIDIA_VERSION")
 [[ -z $s ]] || "${s%% *}" "${s#* }"
 
 if [[ -r $PERSISTENCED_UNIT ]]; then

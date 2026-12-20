@@ -8,6 +8,18 @@
 # shellcheck disable=SC2016 # literal build.sh text and inner bash scripts in single quotes
 . scripts/lib-build.sh
 
+# --- the patches DKMS applies for a kernel (dkms.conf's PATCH[] and PATCH_MATCH[]) ------------------
+F=tests/fixtures/nvidia-dkms-620-open-620.85.02.dkms.conf
+eq "dkms patches: Ubuntu's 620.85.02 for our kernel: its 7.0 build fix only" buildfix_kernel_7.0-dma_buf_invalidate_mappings.patch "$(dkms_patches "$F" 7.0.0-2027.28-n1x1)"
+eq "dkms patches: ... for a 5.10 kernel: the other one" disable_fstack-clash-protection_fcf-protection.patch "$(dkms_patches "$F" 5.10.0-1-arm64)"
+printf 'PATCH[0]="a"\nPATCH_MATCH[0]="^7"\nPATCH[1]="b"\nPATCH[2]=""\nPATCH_MATCH[2]=""\nPATCH[3]="d"\nPATCH_MATCH[3]="^6"\nPATCH[4]="e"\nPATCH_MATCH[4]="^7\\.0"\nfalse\n' >"$T/dkp.conf"
+eq "dkms patches: in order, those that match and those without a match; not an empty one; a failing last line is fine" "a b e" "$(dkms_patches "$T/dkp.conf" 7.0.0-1 | paste -sd' ')"
+printf 'PATCH[0]="a"\nPATCH[2]="c"\n' >"$T/dkp.conf"
+eq "dkms patches: as DKMS, indices from 0 up to the number of entries only" a "$(dkms_patches "$T/dkp.conf" 7.0.0-1)"
+eq "dkms patches: none listed, none" "" "$(echo 'MAKE[0]=make' >"$T/dkp.conf"; dkms_patches "$T/dkp.conf" 7.0.0-1)"
+fails "dkms patches: no conf" dkms_patches "$T/none.conf" 7.0.0-1
+unset F
+
 # --- the .dsc lists exactly the pinned files ---------------------------------------------------
 # Shaped like Canonical's (inline-signed, format 1.0, Checksums-Sha1/-Sha256 and Files).
 O=c6343795c8c7e4feff55f5b309365c8e0eaf49cd6abcb412e32315313f149536
