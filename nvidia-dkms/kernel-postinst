@@ -30,26 +30,37 @@ builds() {
 if builds "$K" | grep -qx "$V $A installed"; then exit 0; fi
 # dkms install takes a build as it is; dkms build reads dkms.conf (and the user space) again.
 if builds "$K" | grep -qx "$V $A built"; then dkms unbuild -m $M -v $V -k "$K" -a $A >/dev/null || true; fi
-rc=0
+rc=0 aside=
 dkms build -m $M -v $V -k "$K" -a $A || rc=$?
 if [ "$rc" -eq 0 ]; then
 	# DKMS's other nvidia builds for this kernel step aside, of any version and architecture:
 	# one installed over another would archive its files and restore them later.
-	builds "$K" | while read -r v a _; do
+	if builds "$K" | while read -r v a _; do
 		[ "$v $a" = "$V $A" ] && continue
 		echo "$H: nvidia/$v ($a) steps aside for $V on $K"
-		dkms unbuild -m $M -v "$v" -k "$K" -a "$a" >/dev/null || exit 1
-	done || rc=$?
-	[ "$rc" -ne 0 ] || dkms install -m $M -v $V -k "$K" -a $A || rc=$?
-	[ "$rc" -ne 0 ] || exit 0
+		u=0
+		dkms unbuild -m $M -v "$v" -k "$K" -a "$a" >/dev/null || u=$?
+		[ "$u" -ne 0 ] || continue
+		echo "$H: WARNING: nvidia/$v ($a) did not step aside on $K (dkms unbuild exit $u), so nvidia/$V, built, is not installed over it. Once it is off $K (sudo dkms unbuild -m $M -v $v -k $K -a $a): sudo $0 $K" >&2
+		exit 1
+	done; then
+		dkms install -m $M -v $V -k "$K" -a $A || rc=$?
+		[ "$rc" -ne 0 ] || exit 0
+	else
+		rc=1 aside=1
+	fi
 fi
 # Ours is not for this kernel (77), or failed (anything else): the kernel keeps or gets Ubuntu's.
 if [ "$rc" -eq 77 ]; then
 	why="nvidia/$V is not for $K (the NVIDIA user space is not @NVIDIA_VERSION@)"
 else
 	why="nvidia/$V is not installed for $K"
-	echo "$H: WARNING: nvidia/$V, with n1x-kernel-ubuntu's patches/nvidia, failed on $K (exit $rc; /var/lib/dkms/$M/$V/build/make.log). Once that is fixed: sudo $0 $K" >&2
+	[ -n "$aside" ] || echo "$H: WARNING: nvidia/$V, with n1x-kernel-ubuntu's patches/nvidia, failed on $K (exit $rc; /var/lib/dkms/$M/$V/build/make.log). Once that is fixed: sudo $0 $K" >&2
 fi
+# nodriver WHAT FIX: warns that K has no NVIDIA driver now, what that means, and the way out.
+nodriver() {
+	echo "$H: WARNING: $1: no NVIDIA driver for $K, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Boot Canonical's kernel from GRUB's Advanced options until this is fixed. $2" >&2
+}
 have=$(builds "$K" | sed -n '/ installed$/{s/ .*//p;q;}')
 if [ -n "$have" ]; then
 	[ "$rc" -eq 77 ] || echo "$H: WARNING: $K keeps nvidia/$have, without patches/nvidia" >&2
@@ -57,7 +68,7 @@ if [ -n "$have" ]; then
 fi
 s=$(dkms status -m $M | sed -n 's|^nvidia/\([^,:]*\)[,:].*|\1|p' | grep -v -- '-n1x[0-9]' | sort -uV | tail -1) || s=
 if [ -z "$s" ]; then
-	echo "$H: WARNING: $why, and DKMS has no other nvidia version: no NVIDIA driver for $K" >&2
+	nodriver "$why, and DKMS has no other nvidia version" "Ubuntu's driver: sudo apt install nvidia-dkms-@NVIDIA_BRANCH@-open, then sudo $0 $K"
 	exit 0
 fi
 echo "$H: $why; installing Ubuntu's nvidia/$s, without patches/nvidia"
@@ -65,7 +76,7 @@ src=0
 dkms install -m $M -v "$s" -k "$K" -a $A || src=$?
 case $src in
 0) ;;
-77) [ "$rc" -eq 77 ] || echo "$H: WARNING: /etc/dkms/nvidia.conf keeps nvidia/$s off $K: no NVIDIA driver for $K" >&2 ;;
-*) echo "$H: WARNING: nvidia/$s did not install for $K either (exit $src): no NVIDIA driver for $K" >&2 ;;
+77) [ "$rc" -eq 77 ] || nodriver "/etc/dkms/nvidia.conf keeps nvidia/$s off $K" "It is from an older install.sh: sudo bash scripts/install.sh, in the checkout, writes the current one; then sudo $0 $K" ;;
+*) nodriver "nvidia/$s did not install for $K either (exit $src)" "See /var/lib/dkms/$M/$s/build/make.log; once that is fixed: sudo $0 $K" ;;
 esac
 exit 0

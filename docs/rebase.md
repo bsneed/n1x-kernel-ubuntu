@@ -246,6 +246,7 @@ version:
    commit, and `build.sh` refuses such a checkout):
 
    ```sh
+   R=$(pwd)  # the checkout
    NV=620.85.03
    URL=https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-$NV.tar.xz
    mkdir ~/n1x-nvidia-$NV && cd ~/n1x-nvidia-$NV
@@ -254,10 +255,10 @@ version:
    tar -xf NVIDIA-kernel-module-source-$NV.tar.xz
    ```
 
-2. Pin it in `sources`: `NVIDIA_VERSION` (`$NV`, the user space's upstream version),
+2. Pin it in `$R/sources`: `NVIDIA_VERSION` (`$NV`, the user space's upstream version),
    `NVIDIA_URL`, `NVIDIA_SHA256` (the sum both printed), and `NVIDIA_N1X_REVISION` back at `1`,
    with a line in the comment above it.
-3. Check the patches on it. In the checkout (`R`, below):
+3. Check the patches on it. In the checkout (`$R`):
    - 0009: `patch -d ~/n1x-nvidia-$NV/NVIDIA-kernel-module-source-$NV -p1 --dry-run --fuzz=0
      <$R/patches/nvidia/0009-report-usb-c-connectors-as-displayport.patch`. If it applies, add
      `Checked against 620.85.03: unchanged.` to its bracketed note; if not, rebase it there,
@@ -269,9 +270,9 @@ version:
      `debian/open-kernel/patches/` of Ubuntu's `nvidia-graphics-drivers-620` source package).
      Compare its patches with `nvidia-dkms/patches/` (theirs have no `kernel-open/` in their
      paths), and carry over each one whose `PATCH_MATCH` takes our kernels. Copy its `dkms.conf`
-     to `tests/fixtures/nvidia-dkms-620-open-$NV.dkms.conf`, delete the old one, and point
+     to `$R/tests/fixtures/nvidia-dkms-620-open-$NV.dkms.conf`, delete the old one, and point
      `tests/t-nvidia-pkg.sh` at it: it checks that `nvidia-dkms/dkms.conf` builds as Ubuntu's.
-4. `bash tests/run.sh`, then commit, so the package records a clean commit. A full
+4. `cd "$R"`, `bash tests/run.sh`, then commit, so the package records a clean commit. A full
    `scripts/build.sh` rebuilds the kernel too, and a kernel built from another commit is other
    files under the same version, which `install.sh` refuses (raise `N1X_REVISION` then, for a
    new kernel release). To keep the installed kernel, build the NVIDIA package alone, against its
@@ -284,6 +285,6 @@ version:
    (cd out && sha256sum ./*.deb >SHA256SUMS)
    ```
 
-5. `sudo bash scripts/install.sh`, `sudo reboot`, `bash scripts/check.sh`: it shows
-   `OK NVIDIA 620.85.03 with patches/nvidia/0009 (DKMS nvidia/620.85.03-n1x1)`. Delete
-   `~/n1x-nvidia-$NV`.
+5. `sudo bash scripts/install.sh`, `sudo reboot`, then `bash scripts/check.sh` in the checkout:
+   it shows `OK NVIDIA 620.85.03 with patches/nvidia/0009 (DKMS nvidia/620.85.03-n1x1)`. Delete
+   `~/n1x-nvidia-620.85.03` (the new shell has no `$NV`).

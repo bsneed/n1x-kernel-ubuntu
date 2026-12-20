@@ -28,6 +28,8 @@ pk_setup "$N1" && rm "$P/bin/dkms"
 eq "hook: no dkms: nothing" "0||" "$(pk hook "$N1")"
 
 # --- ours not for this user space (77): the kernel keeps or gets Ubuntu's (N3) ----------------------
+# R2-01: each "no NVIDIA driver" warning says what that means for the next boot, and the way out.
+nodrv="no NVIDIA driver for $N1, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Boot Canonical's kernel from GRUB's Advanced options until this is fixed."
 # After a bump, Ubuntu's 620.85.03 was installed over ours (left built); ours no longer builds.
 pk_setup "$N1" && st "$O" "$N1" arm64 built && st 620.85.03 "$N1" arm64 installed && echo 77 >"$P/rc-build-$O"
 eq "hook: ours built but no longer for this user space: rebuilt (77), Ubuntu's stays, no warning" \
@@ -42,11 +44,11 @@ eq "hook: ours skipped, Ubuntu's of the same version below it: Ubuntu's, not our
 pk_setup "$N1" && added 620.85.02 && echo 77 >"$P/rc-build-$O" && echo 77 >"$P/rc-build-620.85.02"
 eq "hook: ... which skips too (fenced): nothing, success, no warning" "0|build $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02: added|0" "$(pk hook "$N1")|$(warns)"
 pk_setup "$N1" && added 620.85.02 && echo 77 >"$P/rc-build-$O" && echo 10 >"$P/rc-build-620.85.02"
-eq "hook: ... which fails: succeeds, and warns that the kernel has no driver" "0|1" \
-	"$(pk hook "$N1" | cut -d'|' -f1)|$(grep -c "^dkms-n1x-nvidia: WARNING: nvidia/620.85.02 did not install for $N1 either (exit 10): no NVIDIA driver for $N1$" "$P/err")"
+eq "hook: ... which fails: succeeds, and warns that the kernel has no driver, what that means, and the way out" "0|1" \
+	"$(pk hook "$N1" | cut -d'|' -f1)|$(grep -cxF "dkms-n1x-nvidia: WARNING: nvidia/620.85.02 did not install for $N1 either (exit 10): $nodrv See $P/dkms/nvidia/620.85.02/build/make.log; once that is fixed: sudo $P/hook $N1" "$P/err")"
 pk_setup "$N1" && echo 77 >"$P/rc-build-$O"
-eq "hook: ours skipped and no other version: nothing, success, says so" "0|build $O $N1 arm64||1" \
-	"$(pk hook "$N1")|$(grep -c "^dkms-n1x-nvidia: WARNING: nvidia/$O is not for $N1 (the NVIDIA user space is not 620.85.02), and DKMS has no other nvidia version: no NVIDIA driver for $N1$" "$P/err")"
+eq "hook: ours skipped and no other version: nothing, success, says so, what that means, and the way out" "0|build $O $N1 arm64||1" \
+	"$(pk hook "$N1")|$(grep -cxF "dkms-n1x-nvidia: WARNING: nvidia/$O is not for $N1 (the NVIDIA user space is not 620.85.02), and DKMS has no other nvidia version: $nodrv Ubuntu's driver: sudo apt install nvidia-dkms-620-open, then sudo $P/hook $N1" "$P/err")"
 
 # --- A-01: ours fails (not 77): the kernel keeps or gets Ubuntu's, the hook succeeds and warns ------
 fail_warn="^dkms-n1x-nvidia: WARNING: nvidia/$O, with n1x-kernel-ubuntu's patches/nvidia, failed on $N1 (exit 10; $P/dkms/nvidia/$O/build/make.log). Once that is fixed: sudo $P/hook $N1$"
@@ -59,22 +61,24 @@ eq "hook: ours fails to build on a kernel with no driver (ours taken off by an u
 	"0|build $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/620.85.02: added|1|1" \
 	"$(pk hook "$N1")|$(grep -c "$fail_warn" "$P/err")|$(grep -c "^dkms-n1x-nvidia: nvidia/$O is not installed for $N1; installing Ubuntu's nvidia/620.85.02, without patches/nvidia$" "$P/out")"
 pk_setup "$N1" && added 620.85.02 && echo 10 >"$P/rc-build-$O" && echo 77 >"$P/rc-build-620.85.02"
-eq "hook: ... with an older /etc/dkms/nvidia.conf that keeps Ubuntu's off: succeeds, warns: no driver" "0|1" \
-	"$(pk hook "$N1" | cut -d'|' -f1)|$(grep -c "^dkms-n1x-nvidia: WARNING: /etc/dkms/nvidia.conf keeps nvidia/620.85.02 off $N1: no NVIDIA driver for $N1$" "$P/err")"
+eq "hook: ... with an older /etc/dkms/nvidia.conf that keeps Ubuntu's off: succeeds, warns: no driver, what that means, the way out" "0|1" \
+	"$(pk hook "$N1" | cut -d'|' -f1)|$(grep -cxF "dkms-n1x-nvidia: WARNING: /etc/dkms/nvidia.conf keeps nvidia/620.85.02 off $N1: $nodrv It is from an older install.sh: sudo bash scripts/install.sh, in the checkout, writes the current one; then sudo $P/hook $N1" "$P/err")"
 pk_setup "$N1" && added 620.85.02 && echo 10 >"$P/rc-build-$O" && echo 11 >"$P/rc-build-620.85.02"
-eq "hook: ... Ubuntu's fails too: succeeds, warns: no driver" "0|1|2" \
-	"$(pk hook "$N1" | cut -d'|' -f1)|$(grep -c "^dkms-n1x-nvidia: WARNING: nvidia/620.85.02 did not install for $N1 either (exit 11): no NVIDIA driver for $N1$" "$P/err")|$(warns)"
+eq "hook: ... Ubuntu's fails too: succeeds, warns: no driver, what that means, the way out" "0|1|2" \
+	"$(pk hook "$N1" | cut -d'|' -f1)|$(grep -cxF "dkms-n1x-nvidia: WARNING: nvidia/620.85.02 did not install for $N1 either (exit 11): $nodrv See $P/dkms/nvidia/620.85.02/build/make.log; once that is fixed: sudo $P/hook $N1" "$P/err")|$(warns)"
 pk_setup "$N1" && echo 10 >"$P/rc-build-$O"
-eq "hook: ... no other version: succeeds, warns: no driver" "0|build $O $N1 arm64||1" \
-	"$(pk hook "$N1")|$(grep -c "^dkms-n1x-nvidia: WARNING: nvidia/$O is not installed for $N1, and DKMS has no other nvidia version: no NVIDIA driver for $N1$" "$P/err")"
+eq "hook: ... no other version: succeeds, warns: no driver, what that means, the way out" "0|build $O $N1 arm64||1" \
+	"$(pk hook "$N1")|$(grep -cxF "dkms-n1x-nvidia: WARNING: nvidia/$O is not installed for $N1, and DKMS has no other nvidia version: $nodrv Ubuntu's driver: sudo apt install nvidia-dkms-620-open, then sudo $P/hook $N1" "$P/err")"
 pk_setup "$N1" && st 620.85.02 "$N1" arm64 installed && added 620.85.02 && echo 6 >"$P/rc-install-$O"
 eq "hook: ours fails to install after Ubuntu's stepped aside: Ubuntu's is installed again" \
 	"0|build $O $N1 arm64|unbuild 620.85.02 $N1 arm64|install $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/$O, $N1, arm64: built|nvidia/620.85.02: added|1" \
 	"$(pk hook "$N1")|$(grep -c "failed on $N1 (exit 6; " "$P/err")"
 pk_setup "$N1" && st 620.85.02 "$N1" arm64 installed && echo 5 >"$P/rc-unbuild-620.85.02"
 eq "hook: Ubuntu's won't step aside: ours is not installed over it, Ubuntu's stays" \
-	"0|build $O $N1 arm64|unbuild 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/$O, $N1, arm64: built|1" \
-	"$(pk hook "$N1")|$(grep -c "failed on $N1 (exit 1; " "$P/err")"
+	"0|build $O $N1 arm64|unbuild 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/$O, $N1, arm64: built" "$(pk hook "$N1")"
+# R2-02: the warning names the build that didn't step aside, not a failed build and its make.log.
+eq "hook: ... and warns: which build didn't step aside, how to retry, what the kernel keeps; no make.log" "1|1|2|0" \
+	"$(grep -cxF "dkms-n1x-nvidia: WARNING: nvidia/620.85.02 (arm64) did not step aside on $N1 (dkms unbuild exit 5), so nvidia/$O, built, is not installed over it. Once it is off $N1 (sudo dkms unbuild -m nvidia -v 620.85.02 -k $N1 -a arm64): sudo $P/hook $N1" "$P/err")|$(grep -c "^dkms-n1x-nvidia: WARNING: $N1 keeps nvidia/620.85.02, without patches/nvidia$" "$P/err")|$(warns)|$(grep -c "make.log\|failed on" "$P/err")"
 pk_setup "$N1" && st "$O" "$N1" arm64 built && added 620.85.02 && echo 9 >"$P/rc-unbuild-$O"
 eq "hook: ours built but can't be unbuilt, so dkms build refuses (3): Ubuntu's" \
 	"0|unbuild $O $N1 arm64|build $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/$O, $N1, arm64: built|nvidia/620.85.02: added|1" \
@@ -98,4 +102,4 @@ eq "rmhook: an unbuild that fails warns, the others go on, and the removal is no
 pk_setup "$N1" && st "$O" "$N1" arm64 installed && rm "$P/bin/dkms"
 eq "rmhook: no dkms: nothing" "0|" "$(pk rmhook "$N1" | cut -d'|' -f1-2)"
 unset -f pk_fill pk_install pk_setup pk st added warns
-unset P O N1 N2 CAN PK_SCRIPTS fail_warn
+unset P O N1 N2 CAN PK_SCRIPTS fail_warn nodrv

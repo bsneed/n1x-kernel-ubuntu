@@ -26,5 +26,6 @@ C-01 was the coordinator's own question. T-01 is review-A's note on `TMPDIR` (no
 Evidence for the fixes:
 - `bash tests/run.sh`, with `TMPDIR` in scratch and shellcheck 0.11.0 on PATH: 2541 passed, 0 failed, 1 skipped (Canonical's `.dsc` not downloaded).
 - shellcheck 0.11.0, run with README's command and CI's, both kernel hooks included: clean. `bash -n` on the same list, and `sh -n` on the five package scripts: clean.
-- The chroot runs (the rehearsal's re-run section) used packages built from the working tree. The no-headers line changed after them; nothing else did.
+- The chroot runs (the rehearsal's re-run section) used packages built from the working tree. The no-headers line changed after them; nothing else did in this round.
+- Round 2 ([rereview-resolutions](2026-12-19-nvidia-0009-rereview-resolutions.md)) later reworded the hook's "no NVIDIA driver" warnings and the refused step-aside's warning, and `docs/install.md`'s "boots with a driver". The file:line references above are of `1ae5b06`.
 - Not run: mutants of the fixes against the new tests (the sandbox refused the scripted run).

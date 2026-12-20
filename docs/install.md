@@ -58,9 +58,10 @@ prebuilt NVIDIA modules and its metapackages stay as they are), or would install
    if ours excludes itself and the kernel has no NVIDIA build, it installs Ubuntu's newest
    instead. If ours fails to build or install, the hook warns, with DKMS's `make.log` and the
    command to run it again, and gives the kernel Ubuntu's newest (or keeps the build it has), so
-   the kernel boots with a driver, without 0009. It never fails the kernel's or our package's
-   installation: a failed postinst would leave apt half-configured until it is fixed, and N3
-   (nothing of ours may block Ubuntu's upgrades) rules that out. Our package's postinst runs
+   the kernel boots with a driver, without 0009, if Ubuntu's builds; if that fails too, it has
+   none, and the hook says so and how to boot Canonical's kernel. It never fails the kernel's or
+   our package's installation: a failed postinst would leave apt half-configured until it is
+   fixed, and nothing of ours may block Ubuntu's upgrades. Our package's postinst runs
    the hook on `abort-upgrade` too, so a failed upgrade of our package (its new version's
    `preinst` failing, say) restores the old version's build. Then `install.sh` checks that DKMS
    installed the driver it expects for our kernel, as `modinfo` sees it, under `updates/dkms`.
