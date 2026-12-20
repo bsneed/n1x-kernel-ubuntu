@@ -4,16 +4,17 @@
 # 3.2.2 sources the module's dkms.conf, then /etc/dkms/<module>.conf, in bash with $kernelver
 # and $module_version set (read_conf), and skips the build (exit 77) unless the kernel matches
 # BUILD_EXCLUSIVE_KERNEL and the architecture BUILD_EXCLUSIVE_ARCH. This does the same, with a
-# stand-in dpkg-query, for every user space state and failure.
+# stand-in dpkg-query and a fake DKMS tree (its kernel-<kernel>-arm64 links: the active build),
+# for every user space state and failure.
 # Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 . scripts/lib-nvidia.sh
 C=$T/nvconf N1X=7.0.0-2027.28-n1x1 CAN=7.0.0-2027-nvidia-bos
-rm -rf "$C" && mkdir -p "$C/bin" "$C/src"
+rm -rf "$C" && mkdir -p "$C/bin" "$C/src" "$C/dkms/nvidia"
 (NVIDIA_VERSION=620.85.02 BRANCH=620 DEB_VERSION=620.85.02-n1x1 && . scripts/lib-build.sh && dkms_subst nvidia-dkms/dkms.conf) >"$C/ours.conf"
 printf 'PACKAGE_NAME="nvidia"\nPACKAGE_VERSION="%s"\nAUTOINSTALL="yes"\n' 620.85.02 >"$C/stock.conf"
 printf 'PACKAGE_NAME="nvidia"\nPACKAGE_VERSION="%s"\nAUTOINSTALL="yes"\n' 620.85.03 >"$C/stock3.conf"
-(NVIDIA_SRC_ROOT=$C/src && nvidia_dkms_conf_text 620) >"$C/fence.conf"
+(NVIDIA_SRC_ROOT=$C/src NVIDIA_DKMS_TREE=$C/dkms && nvidia_dkms_conf_text 620) >"$C/fence.conf"
 # dpkg-query prints $C/dpkg (nvidia-kernel-common-620's "${db:Status-Abbrev}${Version}") and exits
 # with $C/dpkg-rc; it logs what it was asked.
 # shellcheck disable=SC2016 # expanded by the stand-in
@@ -30,6 +31,8 @@ dk() {
 			[[ -n ${BUILD_EXCLUSIVE_ARCH-} && ! $arch =~ $BUILD_EXCLUSIVE_ARCH ]]; then echo skip; else echo build; fi' _ "$v" "$k" "$a" "$@" 2>&1
 }
 us() { printf '%s' "$1" >"$C/dpkg" && echo "${2:-0}" >"$C/dpkg-rc"; } # us STATUS-VERSION [RC]
+# active KERNEL [VERSION]: DKMS's active build for KERNEL under arm64 is VERSION's (none without).
+active() { rm -f "$C/dkms/nvidia/kernel-$1-arm64" && if [[ -n ${2-} ]]; then ln -s "$2/$1/arm64" "$C/dkms/nvidia/kernel-$1-arm64"; fi; }
 
 # --- our dkms.conf: n1x kernels, arm64, and the user space at 620.85.02 only -----------------------
 us 'ii 620.85.02-0ubuntu0.26.04.1'
@@ -61,9 +64,21 @@ eq "ours: skips without dpkg-query, and says nothing" skip "$(DKPATH=$C/nodq dk 
 # --- /etc/dkms/nvidia.conf with Ubuntu's module ------------------------------------------------------
 mkdir -p "$C/src/nvidia-620.85.02-n1x1" && touch "$C/src/nvidia-620.85.02-n1x1/dkms.conf"
 us 'ii 620.85.02-0ubuntu0.26.04.1'
+active "$N1X" 620.85.02-n1x1
 for a in arm64 aarch64; do
-	eq "fence: Ubuntu's 620.85.02 steps aside on an n1x kernel ($a) for ours of the same version" skip "$(dk 620.85.02 "$N1X" $a "$C/stock.conf" "$C/fence.conf")"
+	eq "fence: Ubuntu's 620.85.02 steps aside on an n1x kernel ($a) whose active build is ours of the same version" skip "$(dk 620.85.02 "$N1X" $a "$C/stock.conf" "$C/fence.conf")"
 done
+# A-01: ours failed to build, or an upgrade of ours took its build off: Ubuntu's may take over.
+active "$N1X"
+eq "fence: Ubuntu's 620.85.02 builds on an n1x kernel ours is not installed on, our source there" build "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
+active "$N1X" 620.85.02
+eq "fence: ... nor when Ubuntu's own build is the active one (a reinstall of Ubuntu's)" build "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
+active "$N1X" && active 7.0.0-2027.28-n1x2 620.85.02-n1x1
+eq "fence: ... nor when ours is active on another n1x kernel only" build "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
+active 7.0.0-2027.28-n1x2 && active "$N1X" 620.85.02-n1x1
+# shellcheck disable=SC2016 # expanded by the inner bash
+eq "fence: DKMS's own \$dkms_tree is where it looks" "build skip" \
+	"$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" <(echo "dkms_tree=$C/none") "$C/fence.conf") $(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" <(echo "dkms_tree=$C/dkms") "$C/fence.conf")"
 eq "fence: Ubuntu's never builds for Canonical's kernel" skip "$(dk 620.85.02 "$CAN" arm64 "$C/stock.conf" "$C/fence.conf")"
 us 'iU 620.85.03-0ubuntu0.26.04.1'
 for a in arm64 aarch64; do
@@ -81,12 +96,14 @@ done
 us 'ii 620.85.02-0ubuntu0.26.04.1'
 rm -r "$C/src/nvidia-620.85.02-n1x1"
 eq "fence: without our source, Ubuntu's builds for n1x kernels (our package removed)" build "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
-mkdir -p "$C/src/nvidia-620.85.02-n1x2"
+mkdir -p "$C/src/nvidia-620.85.02-n1x2" && active "$N1X" 620.85.02-n1x2
 eq "fence: a source dir without dkms.conf is not ours" build "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
 touch "$C/src/nvidia-620.85.02-n1x2/dkms.conf"
 eq "fence: any revision of ours makes Ubuntu's step aside" skip "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
 mkdir -p "$C/src/nvidia-620.85.0-n1x1" && touch "$C/src/nvidia-620.85.0-n1x1/dkms.conf" && rm -r "$C/src/nvidia-620.85.02-n1x2"
+active "$N1X" 620.85.0-n1x1
 eq "fence: ours of another version doesn't (no prefix match)" build "$(dk 620.85.02 "$N1X" arm64 "$C/stock.conf" "$C/fence.conf")"
+active "$N1X" 620.85.02-n1x1
 # --- /etc/dkms/nvidia.conf leaves ours to its own dkms.conf -----------------------------------------
 mkdir -p "$C/src/nvidia-620.85.02-n1x1" && touch "$C/src/nvidia-620.85.02-n1x1/dkms.conf"
 eq "fence: ours still builds for an n1x kernel under arm64" build "$(dk 620.85.02-n1x1 "$N1X" arm64 "$C/ours.conf" "$C/fence.conf")"
@@ -95,5 +112,5 @@ eq "fence: ours still skips aarch64 and Canonical's kernel" "skip skip" \
 eq "fence: unset module_version is taken for Ubuntu's, without an error" skip "$(dk '' "$CAN" arm64 "$C/fence.conf")"
 # shellcheck disable=SC2016 # expanded by the inner bash
 eq "fence and ours: sourcing them prints nothing" "" "$(us 'ii 620.85.02-0ubuntu1'; env -i PATH="$C/bin:/usr/bin:/bin" bash -uc 'module_version=620.85.02 kernelver=x arch=arm64 kernel_source_dir=/x; . "$1"; . "$2"' _ "$C/ours.conf" "$C/fence.conf" 2>&1)"
-unset -f dk us
+unset -f dk us active
 unset C N1X CAN a k st bad

@@ -99,7 +99,10 @@ eq "dkms conf: the default paths are DKMS's for module nvidia, and /usr/src" "/e
 	"$(env -u NVIDIA_DKMS_CONF -u NVIDIA_SRC_ROOT bash -c '. scripts/lib-nvidia.sh; echo "$NVIDIA_DKMS_CONF $NVIDIA_SRC_ROOT"')"
 # shellcheck disable=SC2016 # the file's own text
 eq "dkms conf: looks for our source under NVIDIA_SRC_ROOT" 1 \
-	"$(NVIDIA_SRC_ROOT=/x/y nvidia_dkms_conf_text 620 | grep -c 'for n1x_f in "/x/y/nvidia-${module_version-}"-n1x\[0-9\]\*/dkms.conf; do')"
+	"$(NVIDIA_SRC_ROOT=/x/y nvidia_dkms_conf_text 620 | grep -cF '[ -e "/x/y/nvidia-$n1x_a/dkms.conf" ]')"
+# shellcheck disable=SC2016 # the file's own text
+eq "dkms conf: looks for the kernel's active build in DKMS's tree, NVIDIA_DKMS_TREE without one" "1|/var/lib/dkms" \
+	"$(NVIDIA_DKMS_TREE=/t/d nvidia_dkms_conf_text 620 | grep -cF 'readlink "${dkms_tree:-/t/d}/nvidia/kernel-${kernelver-}-arm64"')|$(env -u NVIDIA_DKMS_TREE bash -c '. scripts/lib-nvidia.sh; echo "$NVIDIA_DKMS_TREE"')"
 # The kernel pattern, as the file has it (sourced by bash, as DKMS does), against kernel releases.
 # shellcheck disable=SC2016,SC1091 # expanded by the inner bash; a file made here
 bek=$(env -i PATH=/nonexistent "$BASH" -c 'module_version=620.85.02; . "$1" 2>/dev/null; printf "%s" "$BUILD_EXCLUSIVE_KERNEL"' _ "$T/nvidia.conf")
@@ -116,7 +119,7 @@ unset bek
 eq "dkms conf: our releases are is_n1x_release's (not the 7.3 ones)" "yes no" \
 	"$([[ $(kernel_release 7.0.0-2027.28 3) =~ $NVIDIA_DKMS_KERNELS ]] && is_n1x_release "$(kernel_release 7.0.0-2027.28 3)" && echo yes) $([[ 7.3.6-n1x10 =~ $NVIDIA_DKMS_KERNELS ]] && echo yes || echo no)"
 # Our package's dkms.conf and kernel hook carry the same pattern (they can't source lib-nvidia.sh).
-for f in nvidia-dkms/dkms.conf nvidia-dkms/kernel-postinst nvidia-dkms/postrm; do
+for f in nvidia-dkms/dkms.conf nvidia-dkms/kernel-postinst nvidia-dkms/kernel-prerm nvidia-dkms/postrm; do
 	eq "the n1x kernel pattern of $f is NVIDIA_DKMS_KERNELS" 1 "$(grep -cF -- "$NVIDIA_DKMS_KERNELS" "$f")"
 done
 

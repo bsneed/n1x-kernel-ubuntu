@@ -106,6 +106,20 @@ purge_kernels() {
 	nvidia_dkms_unbuild "${ks[@]}"
 }
 
+# nvidia_left_note: after a failed install over an installed RELEASE (not taken off again), the
+# NVIDIA driver DKMS has installed for RELEASE now, and how to get a working one back.
+nvidia_left_note() {
+	local v
+	v=$(nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$RELEASE" | awk '$3 == "installed" { print $1; exit }')
+	if [[ -z $v ]]; then
+		echo "$RELEASE stays installed and has no NVIDIA driver now, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Boot Canonical's kernel from GRUB's Advanced options until this is fixed. sudo apt purge $(n1x_nvidia_pkg "$BRANCH") hands $RELEASE back to Ubuntu's $NV_DKMS"
+	elif [[ $v == *-n1x* ]]; then
+		echo "$RELEASE stays installed and keeps DKMS's nvidia/$v"
+	else
+		echo "$RELEASE stays installed with Ubuntu's NVIDIA driver nvidia/$v, without $NVIDIA_N1X_PATCHES (USB-C outputs show as Unknown-N; bash scripts/check.sh says so)"
+	fi
+}
+
 # install_rollback PKG...: after a failed install, purges our kernel packages PKG (of RELEASE)
 # again, so that GRUB, whose default is the newest kernel, doesn't boot one without an NVIDIA
 # driver. Prints what to do if even that fails.

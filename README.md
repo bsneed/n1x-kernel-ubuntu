@@ -13,13 +13,11 @@ Canonical publishes a new kernel, boot theirs to see what it fixes, then rebuild
 their new source with only the patches still needed ([docs/rebase.md](docs/rebase.md)).
 
 **Status:** built and rehearsed on 2026-12-18 in an Ubuntu 26.04 arm64 chroot, **not yet booted
-on any machine**. That rehearsal
-([docs/rehearsal/2026-12-18-canonical-rc5.md](docs/rehearsal/2026-12-18-canonical-rc5.md))
-built the full patch set (0002, 0003, 0004, 0010–0018) in 22 minutes, and installed, upgraded and
-removed a trial kernel with `0003` alone next to Canonical's kernel on a copy of the P16's packages.
-The NVIDIA package was rehearsed the same way on 2026-12-19, an NVIDIA update included
-([docs/rehearsal/2026-12-19-nvidia-0009.md](docs/rehearsal/2026-12-19-nvidia-0009.md)).
-Not in this kernel: Omarchy's USB4/Thunderbolt dock support and its DRIPS (deepest idle state)
+on any machine**. [That rehearsal](docs/rehearsal/2026-12-18-canonical-rc5.md) built the full
+patch set (0002, 0003, 0004, 0010–0018) in 22 minutes, and installed, upgraded and removed a trial
+kernel with `0003` alone next to Canonical's kernel on a copy of the P16's packages. The NVIDIA
+package [was rehearsed](docs/rehearsal/2026-12-19-nvidia-0009.md) the same way on 2026-12-19, an
+NVIDIA update included. Not in this kernel: Omarchy's USB4/Thunderbolt dock support and its DRIPS (deepest idle state)
 work, each a later PR ([TODO.md](TODO.md)).
 
 Until 7.3.6-n1x10 this repository built kernel.org 7.3 with Omarchy's `linux-omarchy-aarch64`
@@ -57,7 +55,9 @@ holds and blocks nothing. Both are DKMS module `nvidia`; for each n1x kernel DKM
 while the user space is 620.85.02, and Ubuntu's otherwise. `/etc/dkms/nvidia.conf`, written
 first, keeps Ubuntu's off Canonical's kernels (they keep their prebuilt
 `linux-modules-nvidia-620-open-*` modules) and, while ours applies, off ours. A kernel hook of
-our package builds ours for any n1x kernel installed later, with `install.sh` or without.
+our package builds ours for any n1x kernel installed later, with `install.sh` or without. If
+ours fails to build, the hook gives the kernel Ubuntu's driver with a warning and apt goes on;
+`check.sh` reports that 0009 is not applied.
 
 When Ubuntu updates NVIDIA, `apt full-upgrade` moves the user space and `nvidia-dkms-620-open`
 together as usual, and DKMS builds Ubuntu's new version for our kernel: it boots with a matching
@@ -143,14 +143,14 @@ the object tree; delete it when you're done. The trial build of the rehearsal to
 with `--jobs 18` in an Ubuntu 26.04 arm64 environment. That environment had more packages than
 `scripts/build-deps.txt`, so the list is not yet proven sufficient alone (TODO.md).
 
-The `debs` job in `.github/workflows/build.yml` runs the same build on GitHub's
-`ubuntu-24.04-arm` runner in an `ubuntu:26.04` container, on tags, by hand
-(`workflow_dispatch`), or for a commit whose message contains `[build]`, and uploads `out/`.
+The `debs` job in `.github/workflows/build.yml` runs the same build on GitHub's `ubuntu-24.04-arm`
+runner in an `ubuntu:26.04` container, on tags, by hand (`workflow_dispatch`), or for a commit
+whose message contains `[build]`, and uploads `out/`.
 
 ## Install
 
 On the laptop, running Canonical's kernel and its NVIDIA 620 driver, with the packages in `out/`
-(or elsewhere, with `--debs DIR`):
+(or `--debs DIR`):
 
 ```sh
 sudo bash scripts/install.sh
@@ -162,10 +162,10 @@ Secure Boot must be off; `install.sh` stops if it is on. It checks the packages 
 `SHA256SUMS`, simulates the whole apt transaction and stops before changing anything if apt would
 remove anything or change any package but ours. Then it installs the kernel,
 `n1x-nvidia-dkms-620-open` and `nvidia-dkms-620-open`, checks that DKMS built our driver for our
-kernel (and takes our kernel off again if not), refreshes every initramfs, writes an nvidia-persistenced unit without Ubuntu's
-ordering cycle when needed, and runs `update-grub`. A machine that still has the 7.3 kernels'
-install is refused until that release's `install.sh --remove` has run.
-[docs/install.md](docs/install.md) has every step.
+kernel (if not, it takes a kernel it just installed off again, and says what driver one from
+before has), refreshes every initramfs, writes an nvidia-persistenced unit without Ubuntu's
+ordering cycle when needed, and runs `update-grub`. It refuses a machine that still has the 7.3
+kernels' install until that release's `install.sh --remove` has run ([every step](docs/install.md)).
 
 ## GRUB: which kernel boots
 
@@ -233,8 +233,7 @@ To boot Canonical's kernel instead:
   kernel: sssd's sockets are enabled with no `/etc/sssd/sssd.conf`. If you don't use sssd,
   silence them with `sudo systemctl disable sssd-{nss,autofs,pac,pam,ssh,sudo}.socket`.
 - **An orange "Found ordering cycle" line at boot?** Ubuntu's nvidia-persistenced unit;
-  `install.sh` takes care of it ([step 5](docs/install.md#what-installsh-does)). Run `install.sh`
-  again after an NVIDIA update.
+  `install.sh` takes care of it ([step 5](docs/install.md#what-installsh-does)).
 
 ## Remove
 
@@ -245,9 +244,9 @@ sudo reboot
 
 This purges every n1x kernel package, `n1x-nvidia-dkms-620-open`, and `nvidia-dkms-620-open` if
 `install.sh` installed it, in one apt transaction it checks first, takes DKMS's builds for our
-kernels off, deletes what `install.sh` wrote, and runs `update-grub`. Canonical's kernels, their
-NVIDIA modules and their metapackages stay ([details](docs/install.md#what---remove-does)).
-`sudo apt purge n1x-nvidia-dkms-620-open` alone keeps our kernel and hands it to Ubuntu's driver.
+kernels off, deletes what `install.sh` wrote, and runs `update-grub`; Canonical's kernels, NVIDIA
+modules and metapackages stay ([details](docs/install.md#what---remove-does)). `sudo apt purge
+n1x-nvidia-dkms-620-open` alone keeps our kernel and hands it to Ubuntu's driver.
 
 ## Updates
 
@@ -255,19 +254,16 @@ NVIDIA modules and their metapackages stay ([details](docs/install.md#what---rem
   modules. A new ABI sorts above ours and becomes GRUB's default: boot it, see what it fixes, then
   rebuild ours on it ([docs/rebase.md](docs/rebase.md)). A new upload under the same ABI
   (7.0.0-2027.29, say) keeps the release name `7.0.0-2027-nvidia-bos`, so ours stays first.
-- **NVIDIA**: Ubuntu updates `nvidia-dkms-620-open` with the user space and DKMS builds it for
-  our kernel, without 0009 (above). Rebuild ours on the new version
-  ([docs/rebase.md](docs/rebase.md#nvidia-a-new-user-space)) and run `install.sh` again: it installs it, keeps the
-  nvidia-persistenced unit in step and refreshes every initramfs, ours included
-  ([docs/install.md](docs/install.md#updates)).
+- **NVIDIA**: DKMS builds Ubuntu's new version for our kernel, without 0009 (above). Rebuild
+  ours on it ([docs/rebase.md](docs/rebase.md#nvidia-a-new-user-space)) and run `install.sh`
+  again ([docs/install.md](docs/install.md#updates)).
 - **This kernel**: each new release (`N1X_REVISION` raised, or a new Canonical base) is a new
   package name. `sudo bash scripts/install.sh` installs it next to the previous one and it sorts
   above it. After a good boot, purge the old one by its release, never the running kernel
-  (`uname -r`), taking DKMS's build off first when `dkms status` lists it under `arm64`
+  (`uname -r`); our NVIDIA package's hook takes DKMS's builds for it off
   ([docs/install.md](docs/install.md#updates)):
 
   ```sh
-  sudo dkms unbuild nvidia/620.85.02-n1x1 -k 7.0.0-2027.28-n1x1 -a arm64
   sudo apt purge linux-image-7.0.0-2027.28-n1x1 linux-headers-7.0.0-2027.28-n1x1
   ```
 
@@ -275,7 +271,7 @@ NVIDIA modules and their metapackages stay ([details](docs/install.md#what---rem
 
 ```sh
 bash tests/run.sh                # the helpers in scripts/ and the patches: tests/t-*.sh
-shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm nvidia-dkms/kernel-postinst
+shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm nvidia-dkms/kernel-postinst nvidia-dkms/kernel-prerm
 ```
 
 The patch tests apply each patch to the files of Canonical's tree it touches

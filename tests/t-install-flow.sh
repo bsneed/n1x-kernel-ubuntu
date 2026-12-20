@@ -41,12 +41,20 @@ if command -v dpkg-deb >/dev/null; then
 	: >"$FLOW/log" && touch "$FLOW/fail-apt-install"
 	eq "re-run, apt fails: stops, and leaves the working kernel installed" "1|$SIM|$APTI install $IMG $HDR $NDEB" \
 		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
-	eq "re-run, apt fails: says so" "ERROR: the apt transaction failed (see above); fix that and run install.sh again" "$(flow_err)"
+	eq "re-run, apt fails: says so, and that the kernel keeps ours" "ERROR: the apt transaction failed (see above). $R stays installed and keeps DKMS's nvidia/$FLOW_OURS. Fix that and run install.sh again" "$(flow_err)"
 	rm "$FLOW/fail-apt-install"
 	: >"$FLOW/log" && : >"$FLOW/dkms-status" && touch "$FLOW/fail-hook"
 	eq "re-run, NVIDIA doesn't build: stops, and leaves the kernel installed" "1|$SIM|$APTI install $IMG $HDR $NDEB|dkms-n1x-nvidia $R" \
 		"$(flow_install --debs "$FLOW/debs")|$(flow_log)"
-	rm "$FLOW/fail-hook" && echo "nvidia/$FLOW_OURS, $R, arm64: installed" >"$FLOW/dkms-status"
+	eq "re-run, NVIDIA doesn't build: says the kernel has no driver now, and how to get one back" \
+		"ERROR: the NVIDIA $FLOW_OURS driver did not build for $R (see above; /var/lib/dkms/nvidia/$FLOW_OURS/build/make.log). $R stays installed and has no NVIDIA driver now, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Boot Canonical's kernel from GRUB's Advanced options until this is fixed. sudo apt purge $FLOW_PKG hands $R back to Ubuntu's nvidia-dkms-620-open. Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest" \
+		"$(flow_err)"
+	# A-01: ours fails, and our hook gives the kernel Ubuntu's instead (it warns and succeeds).
+	: >"$FLOW/log" && : >"$FLOW/dkms-status" && rm "$FLOW/fail-hook" && touch "$FLOW/fail-ours"
+	eq "re-run, ours fails and the hook gives the kernel Ubuntu's: stops, keeps the kernel, says what it runs" \
+		"1|dkms-n1x-nvidia $R|vmlinuz-7.0.0-2027.28-n1x1|ERROR: the NVIDIA $FLOW_OURS driver did not build for $R (see above; /var/lib/dkms/nvidia/$FLOW_OURS/build/make.log). $R stays installed with Ubuntu's NVIDIA driver nvidia/620.85.02, without patches/nvidia/0009 (USB-C outputs show as Unknown-N; bash scripts/check.sh says so). Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest" \
+		"$(flow_install --debs "$FLOW/debs")|$(flow_log | cut -d'|' -f3)|$(flow_boot)|$(flow_err)"
+	rm "$FLOW/fail-ours" && echo "nvidia/$FLOW_OURS, $R, arm64: installed" >"$FLOW/dkms-status"
 	# The same version rebuilt with other files: apt would take it for installed and skip it.
 	flow_deb "$FLOW/debs" "linux-image-$R" "$R" "/boot/vmlinuz-$R" rebuilt
 	(cd "$FLOW/debs" && sha256sum ./*.deb >SHA256SUMS)

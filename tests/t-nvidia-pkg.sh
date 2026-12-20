@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Tests of our NVIDIA DKMS package's templates (nvidia-dkms/): the control file, and the kernel
-# hook, postinst, prerm and postrm run as sh against a stand-in dkms (its state: "nvidia/VERSION,
-# KERNEL, ARCH: STATE" lines, as dkms status prints them) and fake /lib/modules and /var/lib/dkms.
-# What DKMS decides from dkms.conf: tests/t-nvidia-conf.sh. The real thing: docs/rehearsal.
+# Tests of our NVIDIA DKMS package's templates (nvidia-dkms/): the control file and dkms.conf,
+# and the postinst, prerm and postrm run as sh against tests/lib-nvidia-pkg.sh's stand-ins,
+# alone and in the sequences dpkg runs them in. The kernel hooks: tests/t-nvidia-hook.sh. What
+# DKMS decides from dkms.conf: tests/t-nvidia-conf.sh. The real thing: docs/rehearsal.
 # Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # stand-in bodies in single quotes
-. scripts/lib-build.sh
-NVIDIA_VERSION=620.85.02 BRANCH=620 DEB_VERSION=620.85.02-n1x1 SIZE=12345
-P=$T/nvpkg O=620.85.02-n1x1 N1=7.0.0-2027.28-n1x1 N2=7.0.0-2027.28-n1x2 CAN=7.0.0-2027-nvidia-bos
+. tests/lib-nvidia-pkg.sh
+NVIDIA_VERSION=620.85.02 BRANCH=620 DEB_VERSION=$O SIZE=12345 O2=620.85.02-n1x2
 
 # --- control --------------------------------------------------------------------------------------
 dkms_subst nvidia-dkms/control >"$T/control"
@@ -20,16 +19,42 @@ eq "control: depends on dkms and g++ only, unversioned" "Depends: dkms, g++" "$(
 eq "control: no relation that could hold back, remove or replace a package (N3)" "" \
 	"$(grep -iE '^(Pre-Depends|Provides|Conflicts|Replaces|Breaks|Recommends|Enhances):' "$T/control")"
 eq "control: size" "Installed-Size: 12345" "$(grep '^Installed-Size:' "$T/control")"
+
+# --- dkms.conf ------------------------------------------------------------------------------------
 dkms_subst nvidia-dkms/dkms.conf >"$T/dkms.conf"
 eq "dkms.conf: module nvidia at our version" 'PACKAGE_NAME="nvidia"|PACKAGE_VERSION="620.85.02-n1x1"' \
 	"$(grep -e '^PACKAGE_NAME=' -e '^PACKAGE_VERSION=' "$T/dkms.conf" | paste -sd'|')"
 eq "dkms.conf: the user space version it wants, no placeholder left" '1|' \
 	"$(grep -c '^\[ "$n1x_us" = "620.85.02" \] || BUILD_EXCLUSIVE_KERNEL=' "$T/dkms.conf")|$(grep -o '@[A-Z_]*@' "$T/dkms.conf")"
+# How DKMS builds it, against Ubuntu's nvidia-dkms-620-open 620.85.02-0ubuntu0.26.04.1
+# (/usr/src/nvidia-620.85.02/dkms.conf, as packaged): each file sourced in bash as DKMS does.
+mkdir -p "$T/dkbin" && printf '#!/bin/sh\necho 32\n' >"$T/dkbin/nproc" && printf '#!/bin/sh\necho "ii 620.85.02-0ubuntu1"\n' >"$T/dkbin/dpkg-query"
+chmod +x "$T/dkbin/nproc" "$T/dkbin/dpkg-query"
+# dkconf FILE: its build directives, one per line; the patch for Ubuntu's 7.0 build fix as "PATCH dma MATCH".
+dkconf() {
+	env -i PATH="$T/dkbin:/usr/bin:/bin" bash -c 'kernelver=7.0.0-2027.28-n1x1 kernel_source_dir=/lib/modules/7.0.0-2027.28-n1x1/build
+		. "$1"
+		printf "MAKE %s\nCLEAN %s\nAUTOINSTALL %s\n" "${MAKE[0]}" "$CLEAN" "$AUTOINSTALL"
+		for i in 0 1 2 3 4 5; do printf "MODULE %s %s %s\n" "$i" "${BUILT_MODULE_NAME[$i]-}" "${DEST_MODULE_LOCATION[$i]-}"; done
+		for i in "${!PATCH[@]}"; do [[ ${PATCH[$i]} != *7.0-dma[-_]buf[-_]invalidate[-_]mappings* ]] || printf "PATCH dma %s\n" "${PATCH_MATCH[$i]}"; done' _ "$1"
+}
+eq "dkms.conf: make line, modules, destination and the 7.0 build fix's kernels are Ubuntu's" \
+	"$(dkconf tests/fixtures/nvidia-dkms-620-open-620.85.02.dkms.conf)" \
+	"$(dkconf "$T/dkms.conf")"
+eq "dkms.conf: ... which builds 32 jobs as 16, with our kernel's headers" "1" \
+	"$(dkconf "$T/dkms.conf" | grep -c "^MAKE .*'make' -j16 .* KERNEL_UNAME=7.0.0-2027.28-n1x1 .* SYSSRC=/lib/modules/7.0.0-2027.28-n1x1/build ")"
+eq "dkms.conf: Ubuntu's 7.0 build fix is ours (nvidia-dkms/patches) and matches our kernels" "ubuntu-7.0-dma-buf-invalidate-mappings.patch|yes|yes" \
+	"$(env -i bash -c '. "$1"; echo "${PATCH[0]}|$([[ 7.0.0-2027.28-n1x1 =~ ${PATCH_MATCH[0]} ]] && echo yes)|$([[ -f nvidia-dkms/patches/${PATCH[0]} ]] && echo yes)"' _ <(grep '^PATCH' "$T/dkms.conf"))"
+# shellcheck disable=SC1091 # the fixture
+eq "dkms.conf: Ubuntu's other patch, which ours doesn't carry, is for kernels before 5.13 only" "disable_fstack-clash-protection_fcf-protection.patch|no" \
+	"$(env -i bash -c '. "$1"; echo "${PATCH[0]}|$([[ 7.0.0-2027.28-n1x1 =~ ${PATCH_MATCH[0]} ]] && echo yes || echo no)"' _ <(grep '^PATCH' tests/fixtures/nvidia-dkms-620-open-620.85.02.dkms.conf))"
+# Ubuntu's tree is kernel-open's contents; ours is NVIDIA's whole tarball, which has it as kernel-open/.
+eq "dkms.conf: the modules are built in kernel-open/" "kernel-open kernel-open kernel-open kernel-open kernel-open" \
+	"$(env -i bash -c 'nproc() { echo 1; }; dpkg-query() { :; }; . "$1"; echo "${BUILT_MODULE_LOCATION[*]}"' _ "$T/dkms.conf")"
+unset -f dkconf
 
 # --- the scripts: placeholders, sh, shellcheck ---------------------------------------------------------
-mkdir -p "$T/nvs"
-for s in kernel-postinst postinst prerm postrm; do
-	dkms_subst "nvidia-dkms/$s" >"$T/nvs/$s"
+for s in $PK_SCRIPTS; do
 	eq "$s: no placeholder left" "" "$(grep -o '@[A-Z_]*@' "$T/nvs/$s")"
 	eq "$s: sh -n" 0 "$(sh -n "$T/nvs/$s" 2>&1; echo $?)"
 	if command -v shellcheck >/dev/null; then
@@ -39,109 +64,27 @@ for s in kernel-postinst postinst prerm postrm; do
 	fi
 done
 
-# --- stand-ins -------------------------------------------------------------------------------------
-# pk_setup KERNEL...: kernels with headers in $P/modules, our version added to DKMS, no build.
-pk_setup() {
-	rm -rf "$P" && mkdir -p "$P/bin" "$P/tools" "$P/dkms/nvidia/$O/source"
-	: >"$P/log" && : >"$P/status"
-	local k t
-	# The scripts run on $P/bin (stand-ins) and $P/tools only: never the host's dkms.
-	for t in cat grep mv sed sort tail; do ln -s "$(type -P "$t")" "$P/tools/$t"; done
-	for k; do mkdir -p "$P/modules/$k/build/include"; done
-	cat >"$P/bin/dkms" <<-'EOF'
-		#!/bin/bash
-		# dkms ACTION -m M -v V -k K -a A, or dkms status [-m M] [-v V] [-k K] [-a A]
-		act=$1; shift; v='' k='' a=''
-		while [[ $# -gt 0 ]]; do case $1 in -v) v=$2; shift ;; -k) k=$2; shift ;; -a) a=$2; shift ;; esac; shift; done
-		if [[ $act == status ]]; then
-			while IFS= read -r l; do
-				[[ -z $v || $l == "nvidia/$v,"* || $l == "nvidia/$v:"* ]] || continue
-				[[ -z $k || $l == *", $k, "* ]] || continue
-				printf '%s\n' "$l"
-			done <"$P/status"
-			exit 0
-		fi
-		echo "$act $v${k:+ $k}${a:+ $a}" >>"$P/log"
-		rc() { [[ ! -f $P/rc-$1-$v ]] || exit "$(cat "$P/rc-$1-$v")"; }
-		drop() { grep -vF "nvidia/$v, $k, $a: " "$P/status" >"$P/s" || true; mv "$P/s" "$P/status"; }
-		case $act in
-		build) rc build; drop; echo "nvidia/$v, $k, $a: built" >>"$P/status" ;;
-		install)
-			grep -qF "nvidia/$v, $k, $a: built" "$P/status" || rc build
-			rc install; drop; echo "nvidia/$v, $k, $a: installed" >>"$P/status" ;;
-		unbuild) drop ;;
-		remove) grep -vF "nvidia/$v," "$P/status" >"$P/s" || true; mv "$P/s" "$P/status" ;;
-		esac
-	EOF
-	printf '#!/bin/bash\ncat "%s/dq" 2>/dev/null\n[[ -f "%s/dq" ]]\n' "$P" "$P" >"$P/bin/dpkg-query"
-	chmod +x "$P/bin/dkms" "$P/bin/dpkg-query"
-	local s
-	for s in kernel-postinst postinst prerm postrm; do
-		sed -e "s|/lib/modules|$P/modules|g" -e "s|/var/lib/dkms|$P/dkms|g" \
-			-e "s|/usr/share/kernel/postinst.d/dkms-n1x-nvidia|$P/hook|g" "$T/nvs/$s" >"$P/$s"
-		chmod +x "$P/$s"
-	done
-	mv "$P/kernel-postinst" "$P/hook"
-}
-# pk SCRIPT ARGS...: SCRIPT's exit status, then its calls (|), then the DKMS state (| between lines)
-pk() {
-	local rc
-	env PATH="$P/bin:$P/tools" P="$P" "$P/$1" "${@:2}" >"$P/out" 2>&1
-	rc=$?
-	echo "$rc|$(paste -sd'|' "$P/log")|$(LC_ALL=C sort "$P/status" | paste -sd'|')"
-}
-st() { printf 'nvidia/%s, %s, %s: %s\n' "$@" >>"$P/status"; } # st VERSION KERNEL ARCH STATE
-
-# --- the kernel hook ---------------------------------------------------------------------------------
-pk_setup "$N1"
-eq "hook: an n1x kernel gets ours, built and installed under arm64" "0|build $O $N1 arm64|install $O $N1 arm64|nvidia/$O, $N1, arm64: installed" "$(pk hook "$N1")"
-: >"$P/log"
-eq "hook: ours installed already: nothing to do" "0||nvidia/$O, $N1, arm64: installed" "$(pk hook "$N1")"
-pk_setup "$N1" && st 620.85.02 "$N1" arm64 installed && st 620.85.02 "$N1" aarch64 installed
-eq "hook: Ubuntu's builds of the same NVIDIA version, any architecture, step aside after ours built" \
-	"0|build $O $N1 arm64|unbuild 620.85.02 $N1 arm64|unbuild 620.85.02 $N1 aarch64|install $O $N1 arm64|nvidia/$O, $N1, arm64: installed" "$(pk hook "$N1")"
-eq "hook: ... and says so" 2 "$(grep -c "^dkms-n1x-nvidia: nvidia/620.85.02 (a.*) steps aside for $O on $N1$" "$P/out")"
-pk_setup "$N1" "$CAN" && st 620.85.02 "$CAN" arm64 installed
-eq "hook: Canonical's kernel is not touched" "0||nvidia/620.85.02, $CAN, arm64: installed" "$(pk hook "$CAN")"
-pk_setup "$N1"
-eq "hook: nor a 7.3 n1x kernel, nor a debug flavour" "0|||0||" "$(pk hook 7.3.6-n1x10)|$(pk hook "$N1-dbg")"
-pk_setup && mkdir -p "$P/modules/$N1"
-eq "hook: an n1x kernel without headers: nothing, and says so" "0||1" "$(pk hook "$N1" | cut -d'|' -f1-2)|$(grep -c "^dkms-n1x-nvidia: no headers for $N1" "$P/out")"
-pk_setup "$N1" && rm -r "$P/dkms/nvidia/$O"
-eq "hook: our version not added to DKMS: nothing" "0||" "$(pk hook "$N1")"
-pk_setup "$N1" && rm "$P/bin/dkms"
-eq "hook: no dkms: nothing" "0||" "$(pk hook "$N1")"
-# N3: after a bump, Ubuntu's 620.85.03 was installed over ours (left built); ours no longer builds.
-pk_setup "$N1" && st "$O" "$N1" arm64 built && st 620.85.03 "$N1" arm64 installed && echo 77 >"$P/rc-build-$O"
-eq "hook: ours built but no longer for this user space: rebuilt (77), Ubuntu's stays" \
-	"0|unbuild $O $N1 arm64|build $O $N1 arm64|nvidia/620.85.03, $N1, arm64: installed" "$(pk hook "$N1")"
-pk_setup "$N1" && printf 'nvidia/620.85.02: added\nnvidia/620.85.03: added\nnvidia/%s: added\n' "$O" >>"$P/status" && echo 77 >"$P/rc-build-$O"
-eq "hook: ours skipped, no build: Ubuntu's newest version, under arm64" \
-	"0|build $O $N1 arm64|install 620.85.03 $N1 arm64|nvidia/$O: added|nvidia/620.85.02: added|nvidia/620.85.03, $N1, arm64: installed|nvidia/620.85.03: added" "$(pk hook "$N1")"
-pk_setup "$N1" && printf 'nvidia/620.85.02: added\n' >>"$P/status" && echo 77 >"$P/rc-build-$O" && echo 77 >"$P/rc-build-620.85.02"
-eq "hook: ... which skips too (fenced): nothing, success" "0|build $O $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02: added" "$(pk hook "$N1")"
-pk_setup "$N1" && printf 'nvidia/620.85.02: added\n' >>"$P/status" && echo 77 >"$P/rc-build-$O" && echo 10 >"$P/rc-build-620.85.02"
-eq "hook: ... which fails: fails" 10 "$(pk hook "$N1" | cut -d'|' -f1)"
-pk_setup "$N1" && echo 77 >"$P/rc-build-$O"
-eq "hook: ours skipped and no other version: nothing, success, says so" "0|build $O $N1 arm64||1" \
-	"$(pk hook "$N1")|$(grep -c "no other nvidia version: no NVIDIA driver for $N1" "$P/out")"
-pk_setup "$N1" && st 620.85.02 "$N1" arm64 installed && echo 10 >"$P/rc-build-$O"
-eq "hook: ours fails to build: fails, and Ubuntu's build stays installed" "10|build $O $N1 arm64|nvidia/620.85.02, $N1, arm64: installed" "$(pk hook "$N1")"
-pk_setup "$N1" && echo 6 >"$P/rc-install-$O"
-eq "hook: ours fails to install: fails" 6 "$(pk hook "$N1" | cut -d'|' -f1)"
-
 # --- postinst, prerm, postrm -------------------------------------------------------------------------
-pk_setup "$N1" "$N2" "$CAN" && mkdir -p "$P/modules/7.0.0-2026.27-n1x1" && rm -r "$P/dkms/nvidia/$O"
-printf '#!/bin/sh\necho "hook $1" >>"%s/log"\n' "$P" >"$P/hook"
-eq "postinst: adds ours, runs the hook for each kernel with headers" "0|add $O|hook $CAN|hook $N1|hook $N2|" "$(pk postinst configure)"
-pk_setup "$N1" && printf '#!/bin/sh\necho "hook $1" >>"%s/log"\n' "$P" >"$P/hook"
-eq "postinst: a version left from a failed run is removed first" "0|remove $O|add $O|hook $N1|" "$(pk postinst configure)"
+hookstub() { printf '#!/bin/sh\necho "hook $1" >>"%s/log"\n' "$P" >"$P/hook"; }
+pk_setup "$N1" "$N2" "$CAN" && mkdir -p "$P/modules/7.0.0-2026.27-n1x1" && rm -r "$P/dkms/nvidia/$O" && hookstub
+eq "postinst: adds ours, runs the hook for each kernel with headers" "0|add $O|hook $CAN|hook $N1|hook $N2|nvidia/$O: added" "$(pk postinst configure)"
+pk_setup "$N1" && hookstub && st "$O" "$N1" arm64 built
+eq "postinst: a version left from a failed run is removed first" "0|remove $O --all|add $O|hook $N1|nvidia/$O: added" "$(pk postinst configure)"
 pk_setup "$N1" && rmdir "$P/dkms/nvidia/$O/source" && printf '#!/bin/sh\nexit 3\n' >"$P/hook"
 eq "postinst: a hook that fails fails it" 3 "$(pk postinst configure | cut -d'|' -f1)"
-: >"$P/log"
-eq "postinst: only on configure" "0||" "$(pk postinst abort-upgrade)"
+# dpkg backs out of an upgrade or removal of ours after our prerm took our version out (an unpack
+# that fails, a failing preinst): our kernels get ours back.
+for a in abort-upgrade abort-remove abort-deconfigure; do
+	pk_setup "$N1" && rm -r "$P/dkms/nvidia/$O" && hookstub
+	eq "postinst: $a: adds ours back and runs the hook" "0|add $O|hook $N1|nvidia/$O: added" "$(pk postinst "$a" "$O2")"
+done
+pk_setup "$N1" && hookstub
+eq "postinst: nothing on triggered or anything else" "0|||0||" "$(pk postinst triggered /usr/src)|$(pk postinst foo)"
 pk_setup "$N1" && st "$O" "$N1" arm64 installed && st 620.85.02 "$CAN" arm64 installed
-eq "prerm: removes our version, every build of it" "0|remove $O|nvidia/620.85.02, $CAN, arm64: installed" "$(pk prerm remove)"
+eq "prerm: removes our version, every build of it (--all)" "0|remove $O --all|nvidia/620.85.02, $CAN, arm64: installed" "$(pk prerm remove)"
+# B-05: without --all, dkms acts on the running kernel only, so the stand-in leaves the builds.
+pk_setup "$N1" && st "$O" "$N1" arm64 installed && sed -i 's/ --all$//' "$P/prerm"
+eq "prerm: (the stand-in: a remove without --all or -k takes no build of an n1x kernel off)" "0|remove $O|nvidia/$O, $N1, arm64: installed" "$(pk prerm remove)"
 pk_setup "$N1" && st 620.85.02 "$N1" arm64 installed
 eq "prerm: nothing when DKMS has no build of ours" "0||nvidia/620.85.02, $N1, arm64: installed" "$(pk prerm upgrade)"
 pk_setup "$N1" && st "$O" "$N1" arm64 installed
@@ -160,5 +103,26 @@ rm -r "$P/dkms/nvidia/620.85.02"
 eq "postrm: Ubuntu's DKMS module not there: nothing" "0||" "$(pk postrm remove)"
 sed -i 's|^echo .*|exit 1|' "$P/bin/dpkg-query"
 eq "postrm: no user space: nothing" "0||" "$(pk postrm remove)"
-unset -f pk_setup pk st
-unset NVIDIA_VERSION BRANCH DEB_VERSION SIZE P O N1 N2 CAN s
+
+# --- A-01: an upgrade of ours (620.85.02-n1x1 to -n1x2) whose build fails ---------------------------
+# dpkg runs the old prerm (upgrade), unpacks, then the new postinst (configure). Ours was the
+# kernel's driver; Ubuntu's 620.85.02 had stepped aside (added, no build).
+pk_fill "$T/nvs2" "$O2"
+pk_setup "$N1" && st "$O" "$N1" arm64 installed && added 620.85.02
+eq "upgrade: the old prerm takes ours off the kernel" "0|remove $O --all|nvidia/620.85.02: added" "$(pk prerm upgrade "$O2")"
+pk_install "$T/nvs2" && echo 10 >"$P/rc-build-$O2"
+eq "upgrade: the new one fails to build: the postinst succeeds, the kernel gets Ubuntu's 620.85.02" \
+	"0|remove $O --all|add $O2|build $O2 $N1 arm64|install 620.85.02 $N1 arm64|nvidia/620.85.02, $N1, arm64: installed|nvidia/$O2: added|nvidia/620.85.02: added" \
+	"$(pk postinst configure "$O")"
+eq "upgrade: ... and says why, where the log is, how to retry, and what the kernel runs instead" "1|1|1" \
+	"$(grep -c "^dkms-n1x-nvidia: WARNING: nvidia/$O2, with n1x-kernel-ubuntu's patches/nvidia, failed on $N1 (exit 10; $P/dkms/nvidia/$O2/build/make.log). Once that is fixed: sudo $P/hook $N1$" "$P/err")|$(grep -c "^dkms-n1x-nvidia: nvidia/$O2 is not installed for $N1; installing Ubuntu's nvidia/620.85.02, without patches/nvidia$" "$P/out")|$(warns)"
+: >"$P/log" && rm "$P/rc-build-$O2"
+eq "upgrade: once the build is fixed, the hook run again hands the kernel to ours" \
+	"0|build $O2 $N1 arm64|unbuild 620.85.02 $N1 arm64|install $O2 $N1 arm64|nvidia/$O2, $N1, arm64: installed|nvidia/$O2: added|nvidia/620.85.02: added" "$(pk hook "$N1")"
+# The unpack of the new one fails (or its preinst): dpkg runs the old postinst with abort-upgrade.
+pk_setup "$N1" && st "$O" "$N1" arm64 installed && added 620.85.02
+pk prerm upgrade "$O2" >/dev/null && : >"$P/log"
+eq "upgrade aborted: the old postinst gives the kernel ours back" \
+	"0|add $O|build $O $N1 arm64|install $O $N1 arm64|nvidia/$O, $N1, arm64: installed|nvidia/$O: added|nvidia/620.85.02: added" "$(pk postinst abort-upgrade "$O2")"
+unset -f hookstub pk_fill pk_install pk_setup pk st added warns
+unset NVIDIA_VERSION BRANCH DEB_VERSION SIZE O2 s a P O N1 N2 CAN PK_SCRIPTS

@@ -79,8 +79,12 @@ healthy && mkdir -p "$FLOW/lib/modules/$R/kernel/nvidia-620-open" && echo "$FLOW
 eq "check: a module not under updates/dkms is not DKMS's, though DKMS has one" "1|yes" \
 	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "FAIL nvidia module is not DKMS's for $R (F/lib/modules/$R/kernel/nvidia-620-open/nvidia.ko; sudo bash scripts/install.sh)")")"
 healthy && echo "nvidia/$FLOW_OURS, $R, arm64: built" >"$FLOW/dkms-status"
-eq "check: DKMS's module only built, not installed, fails" "1|yes" \
-	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "FAIL nvidia module is not DKMS's for $R (F/lib/modules/$R/updates/dkms/nvidia.ko; sudo bash scripts/install.sh)")")"
+eq "check: DKMS's module only built, not installed, fails, and so does 0009's line (B-04)" "1|yes|yes|0" \
+	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "FAIL nvidia module is not DKMS's for $R (F/lib/modules/$R/updates/dkms/nvidia.ko; sudo bash scripts/install.sh)")|$(has "$c" "FAIL $FLOW_PKG $FLOW_OURS matches the NVIDIA user space, but DKMS's nvidia for $R is none, not ours: patches/nvidia/0009 is not applied (sudo bash scripts/install.sh)")|$(grep -c '^OK NVIDIA 620.85.02 with' <<<"${c//|/$'\n'}")")"
+# A-01: ours failed to build (left built, or not at all) and the hook gave the kernel Ubuntu's.
+healthy && printf 'nvidia/%s, %s, arm64: %s\n' "$FLOW_OURS" "$R" built 620.85.02 "$R" installed >"$FLOW/dkms-status"
+eq "check: ours built but Ubuntu's installed (ours failed to install): 0009's line fails" "1|yes" \
+	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "FAIL $FLOW_PKG $FLOW_OURS matches the NVIDIA user space, but DKMS's nvidia for $R is 620.85.02, not ours: patches/nvidia/0009 is not applied (sudo bash scripts/install.sh)")")"
 healthy && echo "nvidia/620.85.02, 7.0.0-2027-nvidia-bos, aarch64: installed" >>"$FLOW/dkms-status"
 eq "check: DKMS's module for Canonical's kernel warns" "0|yes" \
 	"$(c=$(chk); echo "${c%%|*}|$(has "$c" "WARN DKMS has the NVIDIA driver for 7.0.0-2027-nvidia-bos too (sudo dkms unbuild nvidia/<version> -k <kernel> -a <arch>, as dkms status shows them)")")"

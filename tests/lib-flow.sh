@@ -23,6 +23,7 @@
 #                  existed when apt-get last installed nvidia-dkms-*, whose postinst builds;
 #   fail-NAME      makes a call fail: fail-apt-install, fail-apt-purge, fail-sim,
 #                  fail-dkms-install, fail-hook (bin/dkms-n1x-nvidia, our package's kernel hook),
+#                  fail-ours (ours fails to build in that hook, which then installs Ubuntu's),
 #                  fail-update-initramfs, fail-update-grub, fail-systemctl,
 #                  fail-grub-set-default, fail-grub-reboot.
 # Sourced by the tests; flow_stubs writes the stand-ins.
@@ -97,13 +98,17 @@ flow_stubs() {
 				p=$a
 			fi
 			# Ubuntu's DKMS package and ours bring dkms (rtx24 has none before), and their prerms
-			# take their version's builds off (dkms remove --all); our postrm hands the n1x kernels
-			# back to Ubuntu's (flow_handback). Their postinsts build nothing here: install.sh's
-			# nvidia_for_release does. A kernel image brings /boot/vmlinuz; its removal hook
+			# take their version's builds off (dkms remove --all), also on an upgrade to another
+			# version; our postrm hands the n1x kernels back to Ubuntu's (flow_handback). Their
+			# postinsts build nothing here: install.sh's nvidia_for_release does. A kernel image brings /boot/vmlinuz; its removal hook
 			# (dkms kernel_prerm) takes off its builds under uname -m's architecture only.
 			[[ $verb != install || $p != *nvidia-dkms-* || ! -e $FLOW/bin/dkms.off ]] || mv "$FLOW/bin/dkms.off" "$FLOW/bin/dkms"
 			if [[ $verb == install && $p == nvidia-dkms-* ]]; then
 				if [[ -e $FLOW/dkms/nvidia.conf ]]; then echo fence:yes; else echo fence:no; fi >"$FLOW/fence"
+			fi
+			o=$(sed -n "s/^.. $p=//p" "$FLOW/dpkg-db")
+			if [[ $verb == install && $p == *nvidia-dkms-* && -n $o && $o != "$v" ]]; then
+				o=${o%-0ubuntu*} && sed -i "/^nvidia\/${o//./\\.}, /d" "$FLOW/dkms-status"
 			fi
 			if [[ $p == linux-image-* ]]; then
 				k=${p#linux-image-}
@@ -154,14 +159,15 @@ flow_stubs() {
 		esac
 	EOF
 	# Our package's kernel hook (N1X_NVIDIA_HOOK): ours for KERNEL, in place of every other build,
-	# if the user space is ours's version; else, with no build installed, Ubuntu's version.
+	# if the user space is ours's version and ours builds; else, with no build installed,
+	# Ubuntu's version.
 	_stub "$d" dkms-n1x-nvidia <<-'EOF'
 		echo "dkms-n1x-nvidia $*" >>"$FLOW/log"
 		[[ ! -f $FLOW/fail-hook ]] || exit 10
 		o=$(sed -n "s/^ii n1x-nvidia-dkms-[0-9]*-open=//p" "$FLOW/dpkg-db")
 		u=$(sed -n "s/^ii nvidia-kernel-common-[0-9]*=//p" "$FLOW/dpkg-db") u=${u%-*}
 		s=$(sed -n "s/^ii nvidia-dkms-[0-9]*-open=//p" "$FLOW/dpkg-db") s=${s%-*}
-		if [[ -n $o && ${o%-n1x*} == "$u" ]]; then
+		if [[ -n $o && ${o%-n1x*} == "$u" && ! -f $FLOW/fail-ours ]]; then
 			sed -i "/^nvidia\/[^,]*, $1, /d" "$FLOW/dkms-status"
 			echo "nvidia/$o, $1, arm64: installed" >>"$FLOW/dkms-status"
 		elif [[ -n $s ]] && ! grep -q "^nvidia/[^,]*, $1, .*: installed" "$FLOW/dkms-status"; then

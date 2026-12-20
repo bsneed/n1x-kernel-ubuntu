@@ -44,7 +44,8 @@ DOC=$WORK/root/usr/share/doc/$PKG
 
 msg "Preparing $PKG $DEB_VERSION"
 rm -rf "$WORK"
-mkdir -p "$WORK/root/usr/src" "$WORK/root/DEBIAN" "$DOC/patches" "$WORK/root/usr/share/kernel/postinst.d"
+mkdir -p "$WORK/root/usr/src" "$WORK/root/DEBIAN" "$DOC/patches" "$WORK/root/usr/share/kernel/postinst.d" \
+	"$WORK/root/usr/share/kernel/prerm.d"
 tar -C "$WORK/root/usr/src" -xf "$TARBALL"
 mv "$WORK/root/usr/src/NVIDIA-kernel-module-source-$NVIDIA_VERSION" "$TREE"
 apply_patch_dir "$TREE" "$REPO/patches/nvidia" || die "a patches/nvidia patch failed (see above)"
@@ -62,8 +63,11 @@ sed -i -e "s|^DATE .*|DATE = echo '$WHEN'|" -e 's|^NV_BUILD_USER .*|NV_BUILD_USE
 dkms_subst "$REPO/nvidia-dkms/dkms.conf" >"$TREE/dkms.conf"
 mkdir -p "$TREE/patches"
 cp "$REPO"/nvidia-dkms/patches/*.patch "$TREE/patches/"
-dkms_subst "$REPO/nvidia-dkms/kernel-postinst" >"$WORK/root/usr/share/kernel/postinst.d/dkms-n1x-nvidia"
-chmod 755 "$WORK/root/usr/share/kernel/postinst.d/dkms-n1x-nvidia"
+# The kernel hooks: ours built for each new n1x kernel, and every arm64 build taken off a removed one.
+for s in postinst prerm; do
+	dkms_subst "$REPO/nvidia-dkms/kernel-$s" >"$WORK/root/usr/share/kernel/$s.d/dkms-n1x-nvidia"
+	chmod 755 "$WORK/root/usr/share/kernel/$s.d/dkms-n1x-nvidia"
+done
 cp "$REPO"/patches/nvidia/*.patch "$DOC/patches/" # what the source has applied
 cp "$TREE/COPYING" "$DOC/copyright"
 printf 'https://github.com/bsneed/n1x-kernel-ubuntu commit %s\n' "$COMMIT" >"$DOC/SOURCE"

@@ -29,6 +29,8 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 			if [[ $1 == -C && $4 == modules ]]; then
 				echo "make nvidia modules ${5/$FLOW/F}" >>"$FLOW/log"
 				[[ ! -f $FLOW/fail-nvidia-make ]] || { echo "nvidia: error"; exit 2; }
+				# built as DKMS builds it, with Ubuntu's 7.0 build fix applied (and only there)
+				[[ -f $2/kernel-open/dma.c ]] || { echo "nvidia: no dma.c"; exit 3; }
 				for m in nvidia nvidia-uvm nvidia-modeset nvidia-drm nvidia-peermem; do echo ko >"$2/kernel-open/$m.ko"; done
 				# what modinfo -F vermagic (lib-flow.sh's stand-in) then prints for nvidia.ko
 				mkdir -p "$FLOW/modinfo/$2/kernel-open" && echo "7.0.0 SMP aarch64" >"$FLOW/modinfo/$2/kernel-open/nvidia.ko.vermagic"
@@ -180,8 +182,10 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 	eq "nvidia: a utils.mk without a line to pin stops it" "1|1|" \
 		"$(bf)|$(grep -c '^ERROR: .*/utils.mk has no NV_BUILD_HOST line to pin$' "$FLOW/out")|$(ls "$B/out")"
 	bf_setup && [[ $(bf) -eq 0 ]] && rm -rf "$X" && dpkg-deb -R "$B/out/$NDEB" "$X" && cp "$B/out/$NDEB" "$FLOW/first.deb"
-	eq "nvidia: the kernel hook, executable, filled in" "755|0" \
-		"$(stat -c %a "$X/usr/share/kernel/postinst.d/dkms-n1x-nvidia")|$(grep -c '@[A-Z_]*@' "$X/usr/share/kernel/postinst.d/dkms-n1x-nvidia")"
+	for h in postinst prerm; do
+		eq "nvidia: the kernel $h hook, executable, filled in" "755|0|1" \
+			"$(stat -c %a "$X/usr/share/kernel/$h.d/dkms-n1x-nvidia")|$(grep -c '@[A-Z_]*@' "$X/usr/share/kernel/$h.d/dkms-n1x-nvidia")|$(grep -c "^# n1x-nvidia-dkms-620-open's kernel.* hook (/usr/share/kernel/$h.d/dkms-n1x-nvidia" "$X/usr/share/kernel/$h.d/dkms-n1x-nvidia")"
+	done
 	eq "nvidia: docs name the commit and the applied patches" "https://github.com/bsneed/n1x-kernel-ubuntu commit $(git -C "$B" rev-parse HEAD)|0009-x.patch|GPL" \
 		"$(cat "$D/SOURCE")|$(ls "$D/patches")|$(cat "$D/copyright")"
 	eq "nvidia: maintainer scripts, md5sums, and nothing in /etc" "md5sums postinst postrm prerm|" \
@@ -192,6 +196,11 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 	: >"$FLOW/log"
 	eq "nvidia: --skip-nvidia-test packages it without the test build" "0|$SRCLOG|make olddefconfig|$PKG|yes" \
 		"$(bf --skip-nvidia-test)|$(flow_log)|$([[ -f $B/out/$NDEB ]] && echo yes)"
+	eq "nvidia: the packaged source is without Ubuntu's 7.0 build fix (DKMS applies it)" "" "$(ls "$U/kernel-open/dma.c" 2>/dev/null)"
+	bf_setup && printf -- '--- a/kernel-open/nope.c\n+++ b/kernel-open/nope.c\n@@ -1 +1 @@\n-a\n+b\n' >"$B/nvidia-dkms/patches/ubuntu-7.0-dma-buf-invalidate-mappings.patch"
+	git -C "$B" -c user.name=t -c user.email=t@t commit -qam dma
+	eq "nvidia: a 7.0 build fix that doesn't apply to the test build stops it, before make" "1|1|0|" \
+		"$(bf)|$(grep -c '^ERROR: nvidia-dkms/patches/ubuntu-7.0-dma-buf-invalidate-mappings.patch does not apply$' "$FLOW/out")|$(flow_log | grep -c 'make nvidia')|$(ls "$B/out")"
 	bf_setup && touch "$FLOW/fail-nvidia-make"
 	eq "nvidia: a test build that fails stops it, and out/ stays empty" "1|$NVM|1|" \
 		"$(bf)|$(flow_log | cut -d'|' -f4)|$(grep -c "^ERROR: NVIDIA modules do not build against" "$FLOW/out")|$(ls "$B/out")"
@@ -204,7 +213,7 @@ if command -v dpkg-deb >/dev/null && command -v git >/dev/null; then
 		"$(bf)|$(flow_log)|$(grep -c "^ERROR: checksum mismatch for $B/build/dl/NVIDIA-kernel-module-source-620.1.2.tar.xz" "$FLOW/out")"
 	bf_setup && sed -i 's/^NVIDIA_BRANCH=.*/NVIDIA_BRANCH=615/' "$B/sources" && git -C "$B" -c user.name=t -c user.email=t@t commit -qam b
 	eq "nvidia: NVIDIA_VERSION of another branch stops it" "1|1" "$(bf)|$(grep -c '^ERROR: NVIDIA_VERSION 620.1.2 is not of NVIDIA_BRANCH 615$' "$FLOW/out")"
-	unset X U D
+	unset X U D h
 	unset -f bf_setup bf_dsc bf_sources bf
 	unset FLOW B R S SRCLOG PKG NVM NDEB
 else

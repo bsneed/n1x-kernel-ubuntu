@@ -24,7 +24,9 @@
 # The apt transaction is simulated first; the install stops before changing anything if apt
 # can't do it, would remove or change any other installed package, or would install NVIDIA
 # packages of another version. If our kernel ends up without the NVIDIA driver, it is taken off
-# again. It refuses a machine with an install of the 7.3 kernels (7.3.6-n1x10 and before).
+# again; one that was installed before stays, with the driver our package's hook left it (Ubuntu's
+# when ours fails), and install.sh says which. It refuses a machine with an install of the 7.3
+# kernels (7.3.6-n1x10 and before).
 # Remove: sudo bash scripts/install.sh --remove   (purges our kernel and NVIDIA packages,
 #         Ubuntu's nvidia-dkms-<branch>-open if install.sh installed it, and what it wrote)
 # Run with: sudo bash scripts/install.sh [--debs DIR] | --remove
@@ -120,11 +122,13 @@ do_install() {
 	nvidia_dkms_conf_apply
 	msg "Installing $RELEASE$([[ $target != "$dkver" ]] && echo " with $(n1x_nvidia_pkg "$BRANCH") $nver")${nvpkgs[*]:+ and $NV_DKMS $nvver}"
 	if ! "${APT[@]}" install "${debs[@]}" "${nvpkgs[@]}"; then
-		[[ $fresh -eq 0 ]] || install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"
+		[[ $fresh -eq 1 ]] || die "the apt transaction failed (see above). $(nvidia_left_note). Fix that and run install.sh again"
+		install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"
 		die "the apt transaction failed (see above); fix that and run install.sh again"
 	fi
 	if ! nvidia_for_release "$target"; then
-		[[ $fresh -eq 0 ]] || install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"
+		[[ $fresh -eq 1 ]] || die "the NVIDIA $target driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$target/build/make.log). $(nvidia_left_note). Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
+		install_rollback "linux-image-$RELEASE" "linux-headers-$RELEASE"
 		die "the NVIDIA $target driver did not build for $RELEASE (see above; /var/lib/dkms/nvidia/$target/build/make.log), and the N1x has no other display driver. Fix that and run install.sh again; sudo bash scripts/install.sh --remove takes away the rest"
 	fi
 	early_load_drop

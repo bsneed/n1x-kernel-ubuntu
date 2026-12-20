@@ -14,7 +14,9 @@ cd "$(dirname "$0")/.."
 . scripts/grub.sh
 
 pass=0 failed=0 skipped=0
-T=$(mktemp -d)
+# Canonical, so that paths the scripts print resolved match the ones the tests give them
+# (a TMPDIR with .. or a symbolic link in it).
+T=$(realpath "$(mktemp -d)")
 trap 'rm -rf "$T"' EXIT
 
 eq() { # eq NAME EXPECTED ACTUAL

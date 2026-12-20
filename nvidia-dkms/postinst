@@ -1,9 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # Adds nvidia/@DEB_VERSION@ to DKMS and hands each n1x kernel with headers over to it
-# (/usr/share/kernel/postinst.d/dkms-n1x-nvidia; Canonical's kernels are not touched).
+# (/usr/share/kernel/postinst.d/dkms-n1x-nvidia; Canonical's kernels are not touched). Also when
+# dpkg backs out of an upgrade or removal (abort-*), after our prerm took this version out: the
+# kernels get it back. Where it does not build, the hook leaves or gives them Ubuntu's driver.
 set -e
-[ "$1" = configure ] || exit 0
+case "$1" in
+configure | abort-upgrade | abort-remove | abort-deconfigure) ;;
+*) exit 0 ;;
+esac
 M=nvidia V=@DEB_VERSION@
 # Left from a failed run: dkms add refuses a version it has.
 if [ -e /var/lib/dkms/$M/$V ]; then dkms remove -m $M -v $V --all >/dev/null || true; fi

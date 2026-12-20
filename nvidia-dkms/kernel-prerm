@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# n1x-nvidia-dkms-@NVIDIA_BRANCH@-open's kernel removal hook (/usr/share/kernel/prerm.d/dkms-n1x-nvidia
+# KERNEL): DKMS's nvidia builds for an n1x kernel taken off before the kernel goes. A kernel's
+# prerm runs it after /etc/kernel/prerm.d/dkms, whose dkms kernel_prerm takes off only the builds
+# under uname -m's architecture (aarch64); ours and Ubuntu's nvidia-dkms-@NVIDIA_BRANCH@-open's
+# for the n1x kernels are under arm64 (dkms-n1x-nvidia in postinst.d), and would stay in
+# /lib/modules/KERNEL and in dkms status. As DKMS's own hook, it never fails the removal.
+K=$1
+# n1x kernels only (scripts/lib-nvidia.sh's NVIDIA_DKMS_KERNELS, as in dkms.conf).
+printf '%s\n' "$K" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+-n1x[0-9]+$' || exit 0
+command -v dkms >/dev/null || exit 0
+dkms status -m nvidia -k "$K" | sed -n 's|^nvidia/\([^,]*\), [^,]*, \([^:]*\): .*|\1 \2|p' |
+	while read -r v a; do
+		echo "dkms-n1x-nvidia: removing nvidia/$v ($a) for $K"
+		dkms unbuild -m nvidia -v "$v" -k "$K" -a "$a" >/dev/null ||
+			echo "dkms-n1x-nvidia: WARNING: dkms unbuild -m nvidia -v $v -k $K -a $a failed; /lib/modules/$K may stay behind" >&2
+	done
+exit 0
