@@ -9,9 +9,11 @@ known limitation into the README. What only concerned the 7.3/Omarchy kernels (u
 ## This kernel
 
 - [ ] **First boot of 7.0.0-2027.28-n1x1 on rtx24.** `bash scripts/check.sh` clean (running
-  kernel, GRUB's first entry, NVIDIA 620.85.02 from DKMS, the DKMS fence, the
-  nvidia-persistenced unit, 0002 in i2c-hid, and `gpiolib_acpi.ignore_wake` OK, from
+  kernel, GRUB's first entry, NVIDIA 620.85.02 from DKMS with `patches/nvidia/0009`, the DKMS
+  fence, the nvidia-persistenced unit, 0002 in i2c-hid, and `gpiolib_acpi.ignore_wake` OK, from
   `/etc/default/grub.d/95-n1x-ec-ignore-wake.cfg`). Then:
+  - the USB-C outputs (DP alt mode, a dock) are `DP-N`, not `Unknown-N`, and a closed lid on a
+    dock with a display stays up (0009);
   - 0002's log lines (`probe failed`, `probe retry N succeeded`, `giving up`) over several boots,
     and 0003's (`transfer timeout`, `read N of M bytes`, `DMA channel still running after a
     reset`, the first two at debug level) on a bad boot
@@ -72,18 +74,25 @@ known limitation into the README. What only concerned the 7.3/Omarchy kernels (u
   - `thunderbolt-platform NVDA8100: RX overflow for ring 0` on connect.
 - [ ] **DRIPS PR**: the deepest idle state in suspend-to-idle (Omarchy's s2idle work), after
   0004's test above.
-- [ ] **The parked NVIDIA DKMS package** (`patches/nvidia`, `nvidia-dkms/`,
-  `scripts/nvidia-dkms.sh`, 620.73.04): decide, with the USB4 PR, whether Omarchy's display
-  patches are needed again on stock 620.85.02 or later. If it comes back:
-  - rebase the patches onto the then-current 620 release, and check whether
-    `patches/nvidia/0010` (system suspend on GB20B) is still needed;
-  - the package records the commit it was built from (`SOURCE`), so every rebuild from a new
-    commit needs `NVIDIA_N1X_REVISION` raised even when the modules are unchanged; decide whether
-    the commit belongs in it;
-  - Omarchy's `nvidia-0010` exempts every GB20B where ours exempts only 10de:2e03/2e06/2e13;
-    keep ours narrow unless NVIDIA says GB10 (2E12) suspends too;
-  - Omarchy's 620 rebase of `nvidia-0005` sets `bRetrainAfterUnplug` in the plug path, where
-    ours (as 615's original) sets it on unplug; whether to tell them is open.
+- [ ] **The NVIDIA patches not applied** (`patches/nvidia/later/`, status on 620.85.02 in
+  [patches/nvidia/README.md](patches/nvidia/README.md#not-applied-later)):
+  - 0004–0007 (dock displays over USB4) come back with the USB4 PR, rebased onto the
+    then-current 620 release; Omarchy's 620 rebase of 0005 sets `bRetrainAfterUnplug` in the plug
+    path, where ours (as 615's original) sets it on unplug; whether to tell them is open;
+  - 0008 is in 620.85.02: delete it then;
+  - 0003 (OLED eDP brightness over AUX) is its own PR, once an N1x OLED panel is shown to need
+    it;
+  - 0010 (system suspend on GB20B): 620.85.02 no longer lists GB20B as power-management
+    unsupported. Confirm with a suspend on rtx24 (no `PM suspend notifier failed: 0x56` in
+    `journalctl -k`), then delete it. If a later release lists GB20B again, it comes back with
+    the suspend work; Omarchy's `nvidia-0010` exempts every GB20B where ours exempts only
+    10de:2e03/2e06/2e13: keep ours narrow unless NVIDIA says GB10 (2E12) suspends too.
+- [ ] `n1x-nvidia-dkms-620-open` records the commit it was built from (`SOURCE`), so every
+  rebuild from a new commit needs `NVIDIA_N1X_REVISION` raised even when the modules are
+  unchanged; decide whether the commit belongs in it.
+- [ ] Ubuntu's next NVIDIA 620 update leaves `patches/nvidia/0009` unapplied until our package
+  is rebuilt on it ([docs/rebase.md](docs/rebase.md#nvidia-a-new-user-space)); see whether a CI job can do that
+  rebuild when Ubuntu publishes one.
 
 ## Keyboard and touchpad (I2C DMA)
 
@@ -141,9 +150,10 @@ on 7.3 over one bad boot and a few good ones. Still to do:
   nested-thread IRQs (PR #5's exit gate, G-02; [docs/ec-s2idle-wake.md](docs/ec-s2idle-wake.md)).
 - [ ] Report 0002 to linux-input, 0003 to linux-i2c and linux-mediatek, 0004 to linux-acpi,
   linux-gpio and the IRQ maintainers (and to Canonical, whose power_wrap it extends).
-- [ ] File the NVIDIA bug drafted in `docs/nvidia-gb20b-suspend.md`, if 620.85.02 still marks
-  GB20B as power-management-unsupported; confirm first whether DGX Spark's GB10 (10de:2e12) is a
-  GB20B (`PMC_BOOT_42` as root on spark1).
+- [ ] The NVIDIA bug drafted in `docs/nvidia-gb20b-suspend.md` needs no filing if a suspend on
+  620.85.02 confirms the source (GB20B is off the power-management-unsupported list there);
+  otherwise confirm first whether DGX Spark's GB10 (10de:2e12) is a GB20B (`PMC_BOOT_42` as root
+  on spark1).
 - [ ] Comment on NVIDIA/open-gpu-kernel-modules#1521 with our dock / charger / battery GPU clock
   table and the override result.
 - [ ] Comment on seankd3/asus-proart-p16-rtx-spark-linux#10 with the `_PRW` finding.

@@ -38,23 +38,23 @@ eq "the pinned files are those of the pinned version" \
 	"linux-nvidia-bos_7.0.0-2027.28.dsc linux-nvidia-bos_7.0.0-2027.28.diff.gz" "$CANONICAL_DSC $CANONICAL_DIFF"
 eq "the base config is the pinned version's" 1 \
 	"$([[ $BASE_CONFIG_URL == */linux-headers-7.0.0-2027-nvidia-bos_${CANONICAL_VERSION}_arm64.deb ]] && echo 1)"
-for key in CANONICAL_DSC_SHA256 CANONICAL_ORIG_SHA256 CANONICAL_DIFF_SHA256 BASE_CONFIG_SHA256 BASE_CONFIG_FILE_SHA256; do
+for key in CANONICAL_DSC_SHA256 CANONICAL_ORIG_SHA256 CANONICAL_DIFF_SHA256 BASE_CONFIG_SHA256 BASE_CONFIG_FILE_SHA256 NVIDIA_SHA256; do
 	eq "sources pins $key as a SHA-256" 1 "$([[ ${!key} =~ ^[0-9a-f]{64}$ ]] && echo 1)"
 done
 eq "the NVIDIA branch" 620 "$NVIDIA_BRANCH"
 for key in CANONICAL_POOL CANONICAL_VERSION CANONICAL_DSC CANONICAL_DSC_SHA256 CANONICAL_ORIG \
 	CANONICAL_ORIG_SHA256 CANONICAL_DIFF CANONICAL_DIFF_SHA256 BASE_CONFIG_URL BASE_CONFIG_SHA256 \
-	BASE_CONFIG_PATH BASE_CONFIG_FILE_SHA256 N1X_REVISION NVIDIA_BRANCH; do
+	BASE_CONFIG_PATH BASE_CONFIG_FILE_SHA256 N1X_REVISION NVIDIA_BRANCH NVIDIA_VERSION NVIDIA_URL \
+	NVIDIA_SHA256 NVIDIA_N1X_REVISION; do
 	grep -v "^$key=" sources >"$T/sources"
 	# shellcheck disable=SC2016 # expanded by the inner bash
 	eq "load_sources needs $key" "ERROR: $T/sources does not set $key" \
 		"$(bash -c '. scripts/lib.sh; load_sources "$1"' _ "$T/sources" 2>&1)"
 done
-# The parked NVIDIA DKMS package's keys are scripts/nvidia-dkms.sh's to check.
-grep -v '^NVIDIA_VERSION=' sources >"$T/sources"
-# shellcheck disable=SC2016 # expanded by the inner bash
-eq "load_sources doesn't need the parked NVIDIA_VERSION" ok "$(bash -c '. scripts/lib.sh; load_sources "$1" && echo ok' _ "$T/sources")"
-eq "nvidia-dkms.sh checks its keys itself" 1 "$(grep -c 'for key in NVIDIA_VERSION NVIDIA_SHA256 NVIDIA_N1X_REVISION; do' scripts/nvidia-dkms.sh)"
+# Our NVIDIA package is built for the NVIDIA version of its branch, and its revision counts from 1.
+eq "sources: NVIDIA_VERSION is of NVIDIA_BRANCH, NVIDIA_URL is its tarball" "$NVIDIA_BRANCH|NVIDIA-kernel-module-source-$NVIDIA_VERSION.tar.xz" \
+	"${NVIDIA_VERSION%%.*}|${NVIDIA_URL##*/}"
+eq "sources: NVIDIA_N1X_REVISION is a positive integer" yes "$([[ $NVIDIA_N1X_REVISION =~ ^[1-9][0-9]*$ ]] && echo yes)"
 eq "sources has no Omarchy keys left" 0 "$(grep -c '^OMARCHY_\|^KERNEL_' sources)"
 fails "load_sources needs the file" load_sources "$T/missing"
 

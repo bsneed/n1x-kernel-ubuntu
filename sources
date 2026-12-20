@@ -34,15 +34,25 @@ BASE_CONFIG_FILE_SHA256=071df515dd8fda480df50af6914589294277a45759b792fd4d83ab62
 #    0010-0018, upstream's RTL8157/RTL8159 support in r8152 (Linux 7.1 and 7.2).
 N1X_REVISION=1
 
-# The NVIDIA driver branch the N1x needs. install.sh installs Ubuntu's nvidia-dkms-<branch>-open
-# at exactly the version of the NVIDIA user space that is installed, which it reads from dpkg.
+# The NVIDIA driver branch the N1x needs: install.sh installs Ubuntu's nvidia-dkms-<branch>-open at
+# exactly the version of the NVIDIA user space that is installed, which it reads from dpkg.
 NVIDIA_BRANCH=620
 
-# Parked (not built or installed): our patched NVIDIA DKMS package, scripts/nvidia-dkms.sh with
-# patches/nvidia and nvidia-dkms/. Kept for when Omarchy's N1x display fixes are needed again.
-NVIDIA_VERSION=620.73.04
-NVIDIA_URL=https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-620.73.04.tar.xz
-NVIDIA_SHA256=3a107b31b22d6f5c8da34e5e22a66e38ccdb7a92ee23266d0e064d3b9635c93f
-# Our revision of that package (nvidia-n1x-dkms-620-open 620.73.04-n1x<N>); 11 was the last
-# one built (for 7.3.6-n1x10).
-NVIDIA_N1X_REVISION=11
+# Our patched NVIDIA DKMS package, n1x-nvidia-dkms-<branch>-open (scripts/nvidia-dkms.sh, which
+# build.sh runs): NVIDIA's open kernel modules with patches/nvidia/*.patch, for our kernels only.
+# NVIDIA_VERSION must be the version of Ubuntu's NVIDIA user space (nvidia-kernel-common-620's
+# upstream version); the package builds nothing for another, and DKMS uses Ubuntu's
+# nvidia-dkms-<branch>-open instead (docs/rebase.md says how to rebuild it on a new version).
+# The source is NVIDIA's own tarball (the SHA-256 is NVIDIA's published .sha256sum), not
+# Ubuntu's nvidia-kernel-source-<branch>-open: that has kernel-open/ only (byte-identical to
+# this tarball's), while patches/nvidia/later patch src/ too; Ubuntu's orig is NVIDIA's 400 MB .run.
+NVIDIA_VERSION=620.85.02
+NVIDIA_URL=https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-620.85.02.tar.xz
+NVIDIA_SHA256=536c6c2d7c85c18b6c763f35a4e8070713b39b45cd5d0c911613b1985f9bd9b8
+# Our revision of that package: version and DKMS version <NVIDIA_VERSION>-n1x<N>. Raise it with
+# every change to the package (patches/nvidia, nvidia-dkms/), and for a rebuild from another
+# commit, which the package records (install.sh refuses other files under an installed version);
+# it starts again at 1 for each NVIDIA_VERSION. Until 7.3.6-n1x10 the package was nvidia-n1x-dkms-620-open (11 was its last
+# revision, 620.73.04-n1x11); the rename started over.
+# 1: 620.85.02 with patches/nvidia/0009 (USB-C connectors reported as DisplayPort).
+NVIDIA_N1X_REVISION=1

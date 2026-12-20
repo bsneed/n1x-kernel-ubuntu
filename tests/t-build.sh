@@ -1,12 +1,24 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Tests of lib-build.sh: Canonical's source package (the .dsc check, dpkg-source -x, patches on
-# the unpacked tree), the base config, build.sh's config line, the checkout's commit, and the
-# parked DKMS package templates. Module signatures: tests/t-modsign.sh; build.sh as a whole:
-# tests/t-build-flow.sh.
+# the unpacked tree), the base config, build.sh's config line and the checkout's commit. The
+# NVIDIA DKMS package: tests/t-nvidia-pkg.sh; module signatures: tests/t-modsign.sh; build.sh
+# as a whole: tests/t-build-flow.sh.
 # Sourced by tests/run.sh, which defines eq, fails, skip and $T.
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # literal build.sh text and inner bash scripts in single quotes
 . scripts/lib-build.sh
+
+# --- the patches DKMS applies for a kernel (dkms.conf's PATCH[] and PATCH_MATCH[]) ------------------
+F=tests/fixtures/nvidia-dkms-620-open-620.85.02.dkms.conf
+eq "dkms patches: Ubuntu's 620.85.02 for our kernel: its 7.0 build fix only" buildfix_kernel_7.0-dma_buf_invalidate_mappings.patch "$(dkms_patches "$F" 7.0.0-2027.28-n1x1)"
+eq "dkms patches: ... for a 5.10 kernel: the other one" disable_fstack-clash-protection_fcf-protection.patch "$(dkms_patches "$F" 5.10.0-1-arm64)"
+printf 'PATCH[0]="a"\nPATCH_MATCH[0]="^7"\nPATCH[1]="b"\nPATCH[2]=""\nPATCH_MATCH[2]=""\nPATCH[3]="d"\nPATCH_MATCH[3]="^6"\nPATCH[4]="e"\nPATCH_MATCH[4]="^7\\.0"\nfalse\n' >"$T/dkp.conf"
+eq "dkms patches: in order, those that match and those without a match; not an empty one; a failing last line is fine" "a b e" "$(dkms_patches "$T/dkp.conf" 7.0.0-1 | paste -sd' ')"
+printf 'PATCH[0]="a"\nPATCH[2]="c"\n' >"$T/dkp.conf"
+eq "dkms patches: as DKMS, indices from 0 up to the number of entries only" a "$(dkms_patches "$T/dkp.conf" 7.0.0-1)"
+eq "dkms patches: none listed, none" "" "$(echo 'MAKE[0]=make' >"$T/dkp.conf"; dkms_patches "$T/dkp.conf" 7.0.0-1)"
+fails "dkms patches: no conf" dkms_patches "$T/none.conf" 7.0.0-1
+unset F
 
 # --- the .dsc lists exactly the pinned files ---------------------------------------------------
 # Shaped like Canonical's (inline-signed, format 1.0, Checksums-Sha1/-Sha256 and Files).
@@ -198,45 +210,3 @@ if command -v git >/dev/null; then
 else
 	skip "source_commit" "no git"
 fi
-
-# --- the DKMS package templates (nvidia-dkms/) ---------------------------------------------------
-NVIDIA_VERSION=620.73.04 BRANCH=620 DEB_VERSION=620.73.04-n1x2 SIZE=12345
-dkms_subst nvidia-dkms/control >"$T/control"
-eq "control: no placeholder left" "" "$(grep -o '@[A-Z_]*@' "$T/control")"
-eq "control: version" "Version: 620.73.04-n1x2" "$(grep '^Version:' "$T/control")"
-eq "control: any Ubuntu revision of 620.73.04, as nvidia-driver-620-open's range" \
-	"Depends: dkms, g++, nvidia-kernel-common-620 (>= 620.73.04), nvidia-kernel-common-620 (<= 620.73.04-1)" \
-	"$(grep '^Depends:' "$T/control")"
-eq "control: provides what nvidia-driver-620-open depends on" \
-	"Provides: nvidia-dkms-kernel, nvidia-dkms-620-open (= 620.73.04)" "$(grep '^Provides:' "$T/control")"
-# The full source tree has C++ (the DisplayPort library, src/common/displayport); dkms pulls in
-# gcc only, so without g++ the build fails on a system without build-essential.
-eq "control: depends on g++" 1 "$(grep -c '^Depends:.* g++,' "$T/control")"
-eq "control: size" "Installed-Size: 12345" "$(grep '^Installed-Size:' "$T/control")"
-if command -v dpkg >/dev/null; then
-	for v in 620.73.04-0ubuntu0.26.04.1 620.73.04-0ubuntu0.26.04.7; do
-		eq "control: takes nvidia-kernel-common-620 $v" yes \
-			"$(dpkg --compare-versions "$v" ge 620.73.04 && dpkg --compare-versions "$v" le 620.73.04-1 && echo yes)"
-	done
-	for v in 620.73.05-0ubuntu0.26.04.1 620.73.03-0ubuntu1 620.80.01-0ubuntu0.26.04.1; do
-		eq "control: refuses nvidia-kernel-common-620 $v" no \
-			"$(dpkg --compare-versions "$v" ge 620.73.04 && dpkg --compare-versions "$v" le 620.73.04-1 && echo yes || echo no)"
-	done
-else
-	skip "control version range" "no dpkg"
-fi
-dkms_subst nvidia-dkms/dkms.conf >"$T/dkms.conf"
-eq "dkms.conf: version" 'PACKAGE_VERSION="620.73.04"' "$(grep '^PACKAGE_VERSION=' "$T/dkms.conf")"
-for s in postinst prerm postrm; do
-	dkms_subst "nvidia-dkms/$s" >"$T/$s"
-	eq "$s: no placeholder left" "" "$(grep -o '@[A-Z_]*@' "$T/$s")"
-	eq "$s: sh -n" 0 "$(sh -n "$T/$s" 2>&1; echo $?)"
-	if command -v shellcheck >/dev/null; then
-		eq "$s: shellcheck" "" "$(shellcheck -s sh "$T/$s" 2>&1)"
-	else
-		skip "$s: shellcheck" "no shellcheck"
-	fi
-done
-eq "postinst refreshes every initramfs" 1 "$(grep -c 'update-initramfs -u -k all' "$T/postinst")"
-eq "prerm removes this version" 1 "$(grep -c 'dkms remove -m nvidia-n1x -v 620.73.04 --all' "$T/prerm")"
-unset NVIDIA_VERSION BRANCH DEB_VERSION SIZE

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Helpers for scripts/build.sh and scripts/nvidia-dkms.sh: Canonical's source package and base
-# config, the checkout's commit, and the (parked) DKMS package templates. Sourced, not run;
+# config, the checkout's commit, and the NVIDIA DKMS package templates. Sourced, not run;
 # tests/run.sh covers them.
 # shellcheck shell=bash
 
@@ -120,4 +120,18 @@ source_commit() {
 dkms_subst() {
 	sed -e "s/@NVIDIA_VERSION@/$NVIDIA_VERSION/g" -e "s/@NVIDIA_BRANCH@/$BRANCH/g" \
 		-e "s/@DEB_VERSION@/$DEB_VERSION/g" -e "s/@INSTALLED_SIZE@/${SIZE:-0}/g" "$1"
+}
+
+# dkms_patches CONF KERNEL: the patches DKMS 3.2.2 applies, in order, when it builds dkms.conf
+# CONF for KERNEL, one name (under the source's patches/) per line: each PATCH[i] whose
+# PATCH_MATCH[i] is empty or matches KERNEL, i from 0 up to the number of PATCH entries, as
+# DKMS's read_conf picks them. CONF is sourced in bash, as DKMS does. Fails if CONF is unreadable.
+dkms_patches() {
+	[[ -r $1 ]] || { echo "cannot read $1" >&2; return 1; }
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	bash -c 'kernelver=$2 kernel_source_dir=/lib/modules/$2/build
+		. "$1" >/dev/null 2>&1
+		for ((i = 0; i < ${#PATCH[@]}; i++)); do
+			if [[ ${PATCH[$i]} && (! ${PATCH_MATCH[$i]} || $kernelver =~ ${PATCH_MATCH[$i]}) ]]; then printf "%s\n" "${PATCH[$i]}"; fi
+		done' _ "$1" "$2"
 }

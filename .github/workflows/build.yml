@@ -21,9 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: bash -n
-        run: for f in scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm; do bash -n "$f"; done
+        run: for f in scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm nvidia-dkms/kernel-postinst nvidia-dkms/kernel-prerm; do bash -n "$f"; done
       - name: shellcheck
-        run: shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm
+        run: shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm nvidia-dkms/kernel-postinst nvidia-dkms/kernel-prerm
       - name: tests
         run: bash tests/run.sh
 

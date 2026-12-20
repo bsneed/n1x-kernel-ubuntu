@@ -1,7 +1,45 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# After a removal, each n1x kernel that DKMS has no nvidia for any more gets Ubuntu's
+# nvidia-dkms-@NVIDIA_BRANCH@-open back, at the NVIDIA user space's version, under arm64 as its
+# own postinst builds. /etc/dkms/nvidia.conf lets it build again: our source is gone. One that
+# can't (no headers, no such Ubuntu source, a failed build) is left with no NVIDIA driver, and
+# this warns, as dkms-n1x-nvidia does; it never fails the removal.
 set -e
-# prerm removed the modules; drop the copies the initramfs still holds (see postinst).
-if [ "$1" = remove ] && [ -x /usr/sbin/update-initramfs ]; then
-	/usr/sbin/update-initramfs -u -k all
-fi
+[ "$1" = remove ] || exit 0
+command -v dkms >/dev/null || exit 0
+H=n1x-nvidia-dkms-@NVIDIA_BRANCH@-open
+# nodriver WHAT FIX: warns that K has no NVIDIA driver now, what that means, and the way out.
+# The same text as kernel-postinst's (tests/t-nvidia-pkg.sh checks).
+nodriver() {
+	echo "$H: WARNING: $1: no NVIDIA driver for $K, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Boot Canonical's kernel from GRUB's Advanced options until this is fixed. $2" >&2
+}
+us=$(dpkg-query -W -f='${Version}' nvidia-kernel-common-@NVIDIA_BRANCH@ 2>/dev/null) || us=
+us=${us#*:}
+us=${us%-*}
+src=
+if [ -n "$us" ] && [ -d "/var/lib/dkms/nvidia/$us/source" ]; then src=1; fi
+# Each installed n1x kernel (linux-image's /lib/modules/KERNEL/kernel; the headers bring build/).
+for d in /lib/modules/*/kernel; do
+	[ -d "$d" ] || continue
+	K=${d%/kernel}
+	K=${K##*/}
+	printf '%s\n' "$K" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+-n1x[0-9]+$' || continue
+	if dkms status -m nvidia -k "$K" | grep -q ': installed'; then continue; fi
+	if [ ! -e "/lib/modules/$K/build/include" ]; then
+		if [ -n "$src" ]; then
+			nodriver "no headers for $K" "Install them, then Ubuntu's driver: sudo apt install linux-headers-$K, then sudo dkms install -m nvidia -v $us -k $K -a arm64"
+		else
+			nodriver "no headers for $K, and DKMS has no Ubuntu nvidia${us:+ $us} to hand it back to" "Ubuntu's driver: sudo apt install linux-headers-$K nvidia-dkms-@NVIDIA_BRANCH@-open"
+		fi
+	elif [ -z "$src" ]; then
+		nodriver "DKMS has no Ubuntu nvidia${us:+ $us} to hand $K back to" "Ubuntu's driver: sudo apt install nvidia-dkms-@NVIDIA_BRANCH@-open"
+	else
+		echo "$H: handing $K back to nvidia/$us"
+		r=0
+		dkms install -m nvidia -v "$us" -k "$K" -a arm64 || r=$?
+		[ "$r" -eq 0 ] ||
+			nodriver "nvidia/$us did not install for $K (exit $r)" "See /var/lib/dkms/nvidia/$us/build/make.log; once that is fixed: sudo dkms install -m nvidia -v $us -k $K -a arm64"
+	fi
+done
+exit 0

@@ -69,22 +69,44 @@ eq "user space: names what disagrees" \
 	"the NVIDIA 620 packages are not all at nvidia-kernel-common-620's version 620.85.02-0ubuntu0.26.04.1: nvidia-utils-620=620.73.04-0ubuntu0.26.04.1 nvidia-dkms-620-open=620.73.04-0ubuntu0.26.04.1. Bring them to one version (sudo apt full-upgrade), then run this again" \
 	"$({ sed 's/^nvidia-utils-620=.*/nvidia-utils-620=620.73.04-0ubuntu0.26.04.1/' "$T/rtx24"; echo nvidia-dkms-620-open=620.73.04-0ubuntu0.26.04.1; } | nvidia_userspace_version 620 2>&1)"
 eq "user space: prints nothing on stdout when it refuses" "" "$(nvidia_userspace_version 620 <"$T/nocommon" 2>/dev/null)"
+# After an update the old version's firmware package (the version is in its name, and nothing
+# replaces it) stays installed until apt autoremove; full-upgrade can't change it.
+sed 's/620\.85\.02/620.85.03/g' "$T/rtx24" >"$T/bumped"
+eq "user space: the old version's firmware left by an update doesn't count" 620.85.03-0ubuntu0.26.04.1 \
+	"$({ cat "$T/bumped"; echo nvidia-firmware-620-620.85.02=620.85.02-0ubuntu0.26.04.1; } | nvidia_userspace_version 620)"
+eq "user space: nor does another version's firmware of any age" 620.85.03-0ubuntu0.26.04.1 \
+	"$({ cat "$T/bumped"; echo nvidia-firmware-620-620.90.07=620.90.07-0ubuntu0.26.04.1; } | nvidia_userspace_version 620)"
+fails "user space: this version's firmware at another Ubuntu revision" nvidia_userspace_version 620 \
+	< <(sed 's/^nvidia-firmware-620-620\.85\.03=.*/nvidia-firmware-620-620.85.03=620.85.03-0ubuntu0.26.04.0/' "$T/bumped")
+fails "user space: an old version's firmware doesn't hide another package behind" nvidia_userspace_version 620 \
+	< <({ sed 's/^nvidia-utils-620=.*/nvidia-utils-620=620.85.02-0ubuntu0.26.04.1/' "$T/bumped"; echo nvidia-firmware-620-620.85.02=620.85.02-0ubuntu0.26.04.1; })
+eq "user space: names only what disagrees, not the old firmware" \
+	"the NVIDIA 620 packages are not all at nvidia-kernel-common-620's version 620.85.03-0ubuntu0.26.04.1: nvidia-utils-620=620.85.02-0ubuntu0.26.04.1. Bring them to one version (sudo apt full-upgrade), then run this again" \
+	"$({ sed 's/^nvidia-utils-620=.*/nvidia-utils-620=620.85.02-0ubuntu0.26.04.1/' "$T/bumped"; echo nvidia-firmware-620-620.85.02=620.85.02-0ubuntu0.26.04.1; } | nvidia_userspace_version 620 2>&1)"
 
-# --- /etc/dkms/nvidia.conf: DKMS builds nvidia for our kernels only ------------------------------
-nvidia_dkms_conf_text >"$T/nvidia.conf"
+# --- /etc/dkms/nvidia.conf: DKMS builds nvidia for our kernels only (its behaviour: t-nvidia-conf.sh)
+nvidia_dkms_conf_text 620 >"$T/nvidia.conf"
 eq "dkms conf: says what it is" "$NVIDIA_DKMS_MARK: DKMS builds Ubuntu's NVIDIA" "$(head -1 "$T/nvidia.conf")"
-eq "dkms conf: one directive" 'BUILD_EXCLUSIVE_KERNEL="^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+-n1x[0-9]+$"' "$(grep -v '^#' "$T/nvidia.conf")"
+eq "dkms conf: names our package and its branch's user space" "2|1" \
+	"$(grep -c 'n1x-nvidia-dkms-620-open' "$T/nvidia.conf")|$(grep -c ' nvidia-kernel-common-620 2>/dev/null' "$T/nvidia.conf")"
+eq "dkms conf: valid bash, no placeholder left" "0|" "$(bash -n "$T/nvidia.conf"; echo "$?|$(grep -o '@[A-Z]*@' "$T/nvidia.conf")")"
 eq "dkms conf: ours" 0 "$(nvidia_dkms_conf_is_ours "$T/nvidia.conf"; echo $?)"
 printf 'BUILD_EXCLUSIVE_KERNEL="^6"\n' >"$T/own.conf"
 eq "dkms conf: someone else's is not ours" 1 "$(nvidia_dkms_conf_is_ours "$T/own.conf"; echo $?)"
 eq "dkms conf: a missing one is not ours" 1 "$(nvidia_dkms_conf_is_ours "$T/none.conf"; echo $?)"
 # shellcheck disable=SC2016 # expanded by the inner bash
-eq "dkms conf: the default path is DKMS's for module nvidia" /etc/dkms/nvidia.conf \
-	"$(env -u NVIDIA_DKMS_CONF bash -c '. scripts/lib-nvidia.sh; echo "$NVIDIA_DKMS_CONF"')"
-# DKMS sources the file (safe_source: in bash, then re-read as VAR[0]="value") and matches the
-# kernel release with [[ $kernelver =~ $BUILD_EXCLUSIVE_KERNEL ]]. Do the same here.
+eq "dkms conf: the default paths are DKMS's for module nvidia, and /usr/src" "/etc/dkms/nvidia.conf /usr/src" \
+	"$(env -u NVIDIA_DKMS_CONF -u NVIDIA_SRC_ROOT bash -c '. scripts/lib-nvidia.sh; echo "$NVIDIA_DKMS_CONF $NVIDIA_SRC_ROOT"')"
+# shellcheck disable=SC2016 # the file's own text
+eq "dkms conf: looks for our source under NVIDIA_SRC_ROOT" 1 \
+	"$(NVIDIA_SRC_ROOT=/x/y nvidia_dkms_conf_text 620 | grep -cF '[ -e "/x/y/nvidia-$n1x_a/dkms.conf" ]')"
+# shellcheck disable=SC2016 # the file's own text
+eq "dkms conf: looks for the kernel's active build in DKMS's tree, NVIDIA_DKMS_TREE without one" "1|/var/lib/dkms" \
+	"$(NVIDIA_DKMS_TREE=/t/d nvidia_dkms_conf_text 620 | grep -cF 'readlink "${dkms_tree:-/t/d}/nvidia/kernel-${kernelver-}-arm64"')|$(env -u NVIDIA_DKMS_TREE bash -c '. scripts/lib-nvidia.sh; echo "$NVIDIA_DKMS_TREE"')"
+# The kernel pattern, as the file has it (sourced by bash, as DKMS does), against kernel releases.
 # shellcheck disable=SC2016,SC1091 # expanded by the inner bash; a file made here
-bek=$(bash -c '. "$1"; echo "BUILD_EXCLUSIVE_KERNEL[0]=\"${BUILD_EXCLUSIVE_KERNEL[0]}\""' _ "$T/nvidia.conf" >"$T/reread"; . "$T/reread"; printf '%s' "${BUILD_EXCLUSIVE_KERNEL[0]}")
+bek=$(env -i PATH=/nonexistent "$BASH" -c 'module_version=620.85.02; . "$1" 2>/dev/null; printf "%s" "$BUILD_EXCLUSIVE_KERNEL"' _ "$T/nvidia.conf")
+eq "dkms conf: the kernel pattern is NVIDIA_DKMS_KERNELS" "$NVIDIA_DKMS_KERNELS" "$bek"
 for k in 7.0.0-2027.28-n1x1 7.0.0-2027.28-n1x10 7.0.0-2028.29-n1x1 "$(kernel_release 7.0.0-2027.28 2)"; do
 	eq "dkms conf: builds for $k" yes "$([[ $k =~ $bek ]] && echo yes || echo no)"
 done
@@ -96,6 +118,42 @@ unset bek
 # Every release kernel_release makes is one it builds for: the two patterns agree.
 eq "dkms conf: our releases are is_n1x_release's (not the 7.3 ones)" "yes no" \
 	"$([[ $(kernel_release 7.0.0-2027.28 3) =~ $NVIDIA_DKMS_KERNELS ]] && is_n1x_release "$(kernel_release 7.0.0-2027.28 3)" && echo yes) $([[ 7.3.6-n1x10 =~ $NVIDIA_DKMS_KERNELS ]] && echo yes || echo no)"
+# Our package's dkms.conf and kernel hook carry the same pattern (they can't source lib-nvidia.sh).
+for f in nvidia-dkms/dkms.conf nvidia-dkms/kernel-postinst nvidia-dkms/kernel-prerm nvidia-dkms/postrm; do
+	eq "the n1x kernel pattern of $f is NVIDIA_DKMS_KERNELS" 1 "$(grep -cF -- "$NVIDIA_DKMS_KERNELS" "$f")"
+done
+
+# --- our NVIDIA package: its name, and check.sh's verdict on 0009 --------------------------------
+eq "our package's name" n1x-nvidia-dkms-620-open "$(n1x_nvidia_pkg 620)"
+eq "our package's name is of no NVIDIA branch (nvidia_branch_of, apt_sim_check skip it)" 1 \
+	"$(nvidia_branch_of n1x-nvidia-dkms-620-open >/dev/null; echo $?)"
+eq "our package doesn't count as the user space" 620.85.02-0ubuntu0.26.04.1 \
+	"$({ cat "$T/rtx24"; echo n1x-nvidia-dkms-620-open=620.73.04-n1x9; } | nvidia_userspace_version 620)"
+eq "unpatched note" "patches/nvidia/0009 is not applied: the NVIDIA user space is 620.85.03 and n1x-nvidia-dkms-620-open is for 620.85.02, so DKMS uses Ubuntu's unpatched driver (USB-C outputs show as Unknown-N). Rebuild it: docs/rebase.md" \
+	"$(nvidia_unpatched_note 620 620.85.03 620.85.02-n1x1)"
+# ps ARGS [BUILDS]: the verdict only; this checkout builds ours for BUILDS (620.85.02 without).
+ps() { nvidia_patch_status 620 "${@:1:6}" "${7:-620.85.02}" | cut -d' ' -f1; }
+eq "0009: ours active, nvidia_drm the installed one" OK "$(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K A A)"
+eq "0009: ours active, nvidia_drm not loaded" OK "$(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K '' A)"
+eq "0009: ours active, another nvidia_drm running" WARN "$(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K B A)"
+eq "0009: ours not installed" WARN "$(ps 620.85.02 '' 620.85.02 K A A)"
+eq "0009: ours not installed, this checkout's for the user space: install.sh installs it" \
+	"WARN patches/nvidia/0009 is not applied: n1x-nvidia-dkms-620-open is not installed (sudo bash scripts/install.sh)" \
+	"$(nvidia_patch_status 620 620.85.02 '' 620.85.02 K A A 620.85.02)"
+# EGA-01: install.sh installs ours only for the user space it is for, so running it does nothing.
+eq "0009: ours not installed, this checkout's for another user space: needs a rebuild" \
+	"WARN patches/nvidia/0009 is not applied: n1x-nvidia-dkms-620-open is not installed, and this checkout builds it for 620.85.02, not for the NVIDIA user space 620.85.03, so DKMS uses Ubuntu's unpatched driver (USB-C outputs show as Unknown-N). Rebuild it: docs/rebase.md" \
+	"$(nvidia_patch_status 620 620.85.03 '' 620.85.03 K A A 620.85.02)"
+eq "0009: ... or an older one" yes "$(nvidia_patch_status 620 620.73.04 '' 620.73.04 K A A 620.85.02 | grep -q 'builds it for 620.85.02, not for the NVIDIA user space 620.73.04, .* Rebuild it: docs/rebase.md$' && echo yes)"
+eq "0009: ours installed: the version installed counts, not this checkout's" "WARN OK" \
+	"$(ps 620.85.03 620.85.02-n1x1 620.85.03 K A A 620.85.03) $(ps 620.85.02 620.85.02-n1x1 620.85.02-n1x1 K A A 620.85.03)"
+eq "0009: user space moved on" WARN "$(ps 620.85.03 620.85.02-n1x1 620.85.03 K A A)"
+eq "0009: user space moved back" WARN "$(ps 620.73.04 620.85.02-n1x1 620.73.04 K A A)"
+eq "0009: ours matches, Ubuntu's active" FAIL "$(ps 620.85.02 620.85.02-n1x1 620.85.02 K A A)"
+eq "0009: ours matches, nothing active" FAIL "$(ps 620.85.02 620.85.02-n1x1 '' K A A)"
+eq "0009: ours matches, two active" FAIL "$(ps 620.85.02 620.85.02-n1x1 $'620.85.02\n620.85.02-n1x1' K A A)"
+eq "0009: no user space, no line" "" "$(nvidia_patch_status 620 '' 620.85.02-n1x1 620.85.02-n1x1 K A A 620.85.02)$(nvidia_patch_status 620 '' '' '' K A A 620.85.02)"
+unset -f ps
 
 # --- what DKMS has the nvidia module for, besides our kernels ------------------------------------
 cat >"$T/dkms-status" <<'ST'

@@ -5,7 +5,8 @@
 #
 # Why: one place to see that the running kernel is ours and GRUB's default, no 7.3 n1x kernel
 # is left to take that place, the NVIDIA modules are DKMS's for this kernel and match the user
-# space, DKMS leaves Canonical's kernels to their prebuilt modules, what scripts/install.sh set
+# space, they are our n1x-nvidia-dkms-620-open's with patches/nvidia/0009 (or why not), DKMS
+# leaves Canonical's kernels to their prebuilt modules, what scripts/install.sh set
 # up (/etc/dkms/nvidia.conf, nvidia-persistenced override) is in place, and on the ProArt P16
 # that i2c-hid has patches/ubuntu/0002 (its probe retry) and that the kernel command line keeps
 # the ignore_wake workaround Canonical's kernel and deep sleep need (patches/ubuntu/0004 covers
@@ -81,14 +82,22 @@ if [[ -f $ko && -n $loaded ]]; then
 	fi
 fi
 check "nvidia-smi ($(nvidia-smi --query-gpu=name,driver_version,pstate --format=csv,noheader 2>/dev/null))" 'nvidia-smi -L'
-if nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF"; then
+if nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF" && cmp -s <(nvidia_dkms_conf_text "$NVIDIA_BRANCH") "$NVIDIA_DKMS_CONF"; then
 	OK "DKMS builds the NVIDIA driver for n1x kernels only ($NVIDIA_DKMS_CONF)"
+elif nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF"; then
+	WARN "$NVIDIA_DKMS_CONF is from an older install.sh: a reinstall of Ubuntu's NVIDIA DKMS package may build over $(n1x_nvidia_pkg "$NVIDIA_BRANCH") (sudo bash scripts/install.sh)"
 else
 	FAIL "no $NVIDIA_DKMS_CONF from install.sh: DKMS may build the NVIDIA driver for Canonical's kernels too (sudo bash scripts/install.sh)"
 fi
 foreign=$(nvidia_dkms_status 2>/dev/null | nvidia_dkms_foreign | sort -u | paste -sd' ')
 if [[ -z $foreign ]]; then OK "Canonical's kernels keep their prebuilt NVIDIA modules (no DKMS build for them)"
 else WARN "DKMS has the NVIDIA driver for $foreign too (sudo dkms unbuild nvidia/<version> -k <kernel> -a <arch>, as dkms status shows them)"; fi
+# Our NVIDIA package: patches/nvidia/0009 in the driver of the running kernel, or why not.
+ours=$(dpkg_installed | sed -n "s/^$(n1x_nvidia_pkg "$NVIDIA_BRANCH")=//p")
+active=$(nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$k" | awk '$3 == "installed" { print $1 }' | sort -u)
+s=$(nvidia_patch_status "$NVIDIA_BRANCH" "$(nvidia_dkms_version "$want")" "$ours" "$active" "$k" \
+	"$(cat "$SYS_MODULE/nvidia_drm/srcversion" 2>/dev/null)" "$(modinfo -F srcversion nvidia_drm 2>/dev/null)" "$NVIDIA_VERSION")
+[[ -z $s ]] || "${s%% *}" "${s#* }"
 
 if [[ -r $PERSISTENCED_UNIT ]]; then
 	s=$(persistenced_status "$PERSISTENCED_UNIT" "$PERSISTENCED_OVERRIDE")

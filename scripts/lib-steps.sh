@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The steps of scripts/install.sh that change the system: checked apt transactions, the DKMS
 # setting for Ubuntu's NVIDIA module, the NVIDIA modules of our kernel, GRUB's report and the
-# nvidia-persistenced override. Sourced by install.sh, whose settings (RELEASE, TMP, APT,
+# nvidia-persistenced override. Sourced by install.sh, whose settings (RELEASE, BRANCH, TMP, APT,
 # GRUB_CFG, GRUB_FILE, GRUB_DROPINS) they use.
 # shellcheck shell=bash
 
@@ -25,13 +25,14 @@ nvidia_dkms_conf_apply() {
 	if [[ -e $NVIDIA_DKMS_CONF ]] && ! nvidia_dkms_conf_is_ours "$NVIDIA_DKMS_CONF"; then
 		die "$NVIDIA_DKMS_CONF was not written by install.sh. install.sh needs to write it, so that DKMS builds the NVIDIA driver only for n1x kernels and Canonical's kernels keep their prebuilt modules; move it away (it is read after the module's dkms.conf) and run this again. Nothing was changed"
 	fi
-	nvidia_dkms_conf_text >"$TMP/nvidia-dkms.conf"
+	# shellcheck disable=SC2153 # install.sh's
+	nvidia_dkms_conf_text "$BRANCH" >"$TMP/nvidia-dkms.conf"
 	cmp -s "$TMP/nvidia-dkms.conf" "$NVIDIA_DKMS_CONF" && return 0
 	mkdir -p "${NVIDIA_DKMS_CONF%/*}"
 	cp "$TMP/nvidia-dkms.conf" "$NVIDIA_DKMS_CONF.n1x"
 	chmod 644 "$NVIDIA_DKMS_CONF.n1x"
 	mv "$NVIDIA_DKMS_CONF.n1x" "$NVIDIA_DKMS_CONF"
-	msg "Wrote $NVIDIA_DKMS_CONF: DKMS builds the NVIDIA driver for n1x kernels only"
+	msg "Wrote $NVIDIA_DKMS_CONF: DKMS builds Ubuntu's NVIDIA driver for n1x kernels only, and there only when $(n1x_nvidia_pkg "$BRANCH") can't"
 }
 
 nvidia_dkms_conf_drop() {
@@ -40,16 +41,22 @@ nvidia_dkms_conf_drop() {
 	msg "Removed $NVIDIA_DKMS_CONF"
 }
 
-# nvidia_for_release VERSION: DKMS's nvidia VERSION (nvidia_dkms_version) built and installed
-# for RELEASE (nvidia-dkms's postinst or the kernel postinst's DKMS hook normally did that
-# already), and modprobe would load it from updates/dkms. Fails, with DKMS's output, if not.
-# It builds as the kernel's DKMS hook does, under uname's architecture name (aarch64), where
-# DKMS's kernel removal hook finds it again.
+# nvidia_for_release VERSION: DKMS's nvidia VERSION built and installed for RELEASE (the DKMS
+# packages' postinsts or the kernel postinst's hooks normally did that already), and modprobe
+# would load it from updates/dkms. Fails, with DKMS's output, if not. VERSION is ours
+# (*-n1x*, n1x-nvidia-dkms-*-open), which its own hook (N1X_NVIDIA_HOOK) builds and hands the
+# kernel over to, or Ubuntu's. Both build under dpkg's architecture name (arm64), as Ubuntu's
+# nvidia-dkms postinst does, so DKMS keeps one active version for the kernel.
 nvidia_for_release() {
 	local path
 	if ! nvidia_dkms_installed "$RELEASE" "$1"; then
 		msg "Building NVIDIA $1 for $RELEASE (DKMS, several minutes)"
-		dkms install -m nvidia -v "$1" -k "$RELEASE" || return 1
+		if [[ $1 == *-n1x* ]]; then
+			"$N1X_NVIDIA_HOOK" "$RELEASE" || return 1
+		else
+			dkms install -m nvidia -v "$1" -k "$RELEASE" -a arm64 || return 1
+		fi
+		nvidia_dkms_installed "$RELEASE" "$1" || { warn "DKMS has no nvidia $1 installed for $RELEASE"; return 1; }
 	fi
 	path=$(modinfo -k "$RELEASE" -n nvidia 2>/dev/null) || return 1
 	[[ $path == */updates/dkms/* ]] || { warn "modinfo -k $RELEASE nvidia finds $path, not DKMS's module"; return 1; }
@@ -97,6 +104,26 @@ purge_kernels() {
 		return 1
 	fi
 	nvidia_dkms_unbuild "${ks[@]}"
+}
+
+# nvidia_installed_version KERNEL: the version of DKMS's nvidia installed for KERNEL (the first
+# one, should there be more), or nothing.
+nvidia_installed_version() {
+	nvidia_dkms_status 2>/dev/null | nvidia_dkms_builds "$1" | awk '$3 == "installed" { print $1; exit }'
+}
+
+# nvidia_left_note: after a failed install over an installed RELEASE (not taken off again), the
+# NVIDIA driver DKMS has installed for RELEASE now, and how to get a working one back.
+nvidia_left_note() {
+	local v
+	v=$(nvidia_installed_version "$RELEASE")
+	if [[ -z $v ]]; then
+		echo "$RELEASE stays installed and has no NVIDIA driver now, so it boots without a display driver; GRUB boots it by default if it is the newest kernel. Boot Canonical's kernel from GRUB's Advanced options until this is fixed. sudo apt purge $(n1x_nvidia_pkg "$BRANCH") hands $RELEASE back to Ubuntu's $NV_DKMS"
+	elif [[ $v == *-n1x* ]]; then
+		echo "$RELEASE stays installed and keeps DKMS's nvidia/$v"
+	else
+		echo "$RELEASE stays installed with Ubuntu's NVIDIA driver nvidia/$v, without $NVIDIA_N1X_PATCHES (USB-C outputs show as Unknown-N; bash scripts/check.sh says so)"
+	fi
 }
 
 # install_rollback PKG...: after a failed install, purges our kernel packages PKG (of RELEASE)

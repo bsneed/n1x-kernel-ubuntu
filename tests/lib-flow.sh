@@ -15,21 +15,23 @@
 #   info/          dpkg's info directory (<pkg>.md5sums), as DPKG_INFO;
 #   sim            what apt-get -s prints; dkms-status: dkms status's lines (bin/dkms.off:
 #                  no dkms on PATH, as `command -v dkms` sees it, until nvidia-dkms-*-open
-#                  is installed);
+#                  or n1x-nvidia-dkms-*-open is installed);
 #   boot/          /boot, as BOOT_ROOT: apt-get adds and removes vmlinuz-<release>;
 #   uname-r, arch  uname -r and dpkg --print-architecture; sb: mokutil --sb-state;
 #   modinfo/MODULE.FIELD   what modinfo -n (FIELD n) or -F FIELD prints for MODULE;
 #   fence          fence:yes or fence:no, whether $FLOW/dkms/nvidia.conf (NVIDIA_DKMS_CONF)
 #                  existed when apt-get last installed nvidia-dkms-*, whose postinst builds;
 #   fail-NAME      makes a call fail: fail-apt-install, fail-apt-purge, fail-sim,
-#                  fail-dkms-install, fail-update-initramfs, fail-update-grub,
-#                  fail-systemctl, fail-grub-set-default, fail-grub-reboot.
+#                  fail-dkms-install, fail-hook (bin/dkms-n1x-nvidia, our package's kernel hook),
+#                  fail-ours (ours fails to build in that hook, which then installs Ubuntu's),
+#                  fail-update-initramfs, fail-update-grub, fail-systemctl,
+#                  fail-grub-set-default, fail-grub-reboot.
 # Sourced by the tests; flow_stubs writes the stand-ins.
 # shellcheck shell=bash
 
 # The host tools the scripts and stand-ins may run for real: none is a package, boot, module
 # or service manager (none of tests/run.sh's HOST_TRAP).
-FLOW_TOOLS='awk basename bash cat chmod cmp cp cut date diff dirname dpkg-deb env find git
+FLOW_TOOLS='awk basename bash cat chmod cmp cp cut date diff dirname dpkg-deb du env find git
 	gnuinstall grep gzip head id install ln ls md5sum mkdir mktemp mv nproc od paste patch
 	readlink realpath rm sed sha256sum sleep sort stat tail tar tee touch tr true wc xargs xz zstd'
 
@@ -55,6 +57,20 @@ flow_stubs() {
 	: >"$d/log" && : >"$d/dpkg-db" && : >"$d/dkms-status"
 	echo arm64 >"$d/arch" && echo 'SecureBoot disabled' >"$d/sb"
 	_stub "$d" apt-get <<-'EOF'
+		# flow_handback: our package's postrm. Each n1x kernel (with an image) that DKMS has no
+		# nvidia for gets the version of Ubuntu's DKMS package back, if that is installed.
+		flow_handback() {
+			local s k f
+			s=$(sed -n "s/^ii nvidia-dkms-[0-9]*-open=//p" "$FLOW/dpkg-db") s=${s%-0ubuntu*}
+			[[ -n $s ]] || return 0
+			for f in "$FLOW"/boot/vmlinuz-*-n1x*; do
+				[[ -e $f ]] || continue
+				k=${f##*/vmlinuz-}
+				! grep -q "^nvidia/[^,]*, $k, .*: installed" "$FLOW/dkms-status" || continue
+				echo "dkms install -m nvidia -v $s -k $k -a arm64" >>"$FLOW/log"
+				echo "nvidia/$s, $k, arm64: installed" >>"$FLOW/dkms-status"
+			done
+		}
 		echo "apt-get $*" >>"$FLOW/log"
 		verb='' sim=0
 		while [[ $# -gt 0 ]]; do
@@ -81,22 +97,32 @@ flow_stubs() {
 			else
 				p=$a
 			fi
-			# Ubuntu's DKMS package brings dkms (rtx24 has none before), and its prerm takes every
-			# build off (dkms remove --all). A kernel image brings /boot/vmlinuz; its removal
-			# hook (dkms kernel_prerm) takes off its builds under uname -m's architecture only.
-			[[ $verb != install || $p != nvidia-dkms-* || ! -e $FLOW/bin/dkms.off ]] || mv "$FLOW/bin/dkms.off" "$FLOW/bin/dkms"
+			# Ubuntu's DKMS package and ours bring dkms (rtx24 has none before), and their prerms
+			# take their version's builds off (dkms remove --all), also on an upgrade to another
+			# version; our postrm hands the n1x kernels back to Ubuntu's (flow_handback). Their
+			# postinsts build nothing here: install.sh's nvidia_for_release does. A kernel image brings /boot/vmlinuz; its removal hook
+			# (dkms kernel_prerm) takes off its builds under uname -m's architecture only.
+			[[ $verb != install || $p != *nvidia-dkms-* || ! -e $FLOW/bin/dkms.off ]] || mv "$FLOW/bin/dkms.off" "$FLOW/bin/dkms"
 			if [[ $verb == install && $p == nvidia-dkms-* ]]; then
 				if [[ -e $FLOW/dkms/nvidia.conf ]]; then echo fence:yes; else echo fence:no; fi >"$FLOW/fence"
+			fi
+			o=$(sed -n "s/^.. $p=//p" "$FLOW/dpkg-db")
+			if [[ $verb == install && $p == *nvidia-dkms-* && -n $o && $o != "$v" ]]; then
+				o=${o%-0ubuntu*} && sed -i "/^nvidia\/${o//./\\.}, /d" "$FLOW/dkms-status"
 			fi
 			if [[ $p == linux-image-* ]]; then
 				k=${p#linux-image-}
 				if [[ $verb == install ]]; then touch "$FLOW/boot/vmlinuz-$k"; else rm -f "$FLOW/boot/vmlinuz-$k"; fi
 				[[ $verb == install || ! -e $FLOW/bin/dkms ]] || sed -i "/^nvidia\/[^,]*, $k, aarch64:/d" "$FLOW/dkms-status"
 			fi
-			[[ $verb == install || $p != nvidia-dkms-* ]] || sed -i '/^nvidia\//d' "$FLOW/dkms-status"
+			if [[ $verb != install && $p == *nvidia-dkms-* ]]; then
+				o=$(sed -n "s/^.. $p=//p" "$FLOW/dpkg-db") o=${o%-0ubuntu*}
+				[[ -z $o ]] || sed -i "/^nvidia\/${o//./\\.}, /d" "$FLOW/dkms-status"
+			fi
 			grep -v " $p=" "$FLOW/dpkg-db" >"$FLOW/dpkg-db.n" || true
 			[[ $verb != install ]] || echo "ii $p=$v" >>"$FLOW/dpkg-db.n"
 			mv "$FLOW/dpkg-db.n" "$FLOW/dpkg-db"
+			[[ $verb == install || $p != n1x-nvidia-dkms-* ]] || flow_handback
 		done
 	EOF
 	_stub "$d" dpkg <<-'EOF'
@@ -126,11 +152,27 @@ flow_stubs() {
 		case $1 in
 		install)
 			[[ ! -f $FLOW/fail-dkms-install ]] || exit 10
-			echo "nvidia/$5, $7, aarch64: installed" >>"$FLOW/dkms-status" ;;
+			echo "nvidia/$5, $7, ${9:-aarch64}: installed" >>"$FLOW/dkms-status" ;;
 		unbuild)
 			grep -vxF "nvidia/$5, $7, $9: installed" "$FLOW/dkms-status" >"$FLOW/dkms-status.n" || true
 			mv "$FLOW/dkms-status.n" "$FLOW/dkms-status" ;;
 		esac
+	EOF
+	# Our package's kernel hook (N1X_NVIDIA_HOOK): ours for KERNEL, in place of every other build,
+	# if the user space is ours's version and ours builds; else, with no build installed,
+	# Ubuntu's version.
+	_stub "$d" dkms-n1x-nvidia <<-'EOF'
+		echo "dkms-n1x-nvidia $*" >>"$FLOW/log"
+		[[ ! -f $FLOW/fail-hook ]] || exit 10
+		o=$(sed -n "s/^ii n1x-nvidia-dkms-[0-9]*-open=//p" "$FLOW/dpkg-db")
+		u=$(sed -n "s/^ii nvidia-kernel-common-[0-9]*=//p" "$FLOW/dpkg-db") u=${u%-*}
+		s=$(sed -n "s/^ii nvidia-dkms-[0-9]*-open=//p" "$FLOW/dpkg-db") s=${s%-*}
+		if [[ -n $o && ${o%-n1x*} == "$u" && ! -f $FLOW/fail-ours ]]; then
+			sed -i "/^nvidia\/[^,]*, $1, /d" "$FLOW/dkms-status"
+			echo "nvidia/$o, $1, arm64: installed" >>"$FLOW/dkms-status"
+		elif [[ -n $s ]] && ! grep -q "^nvidia/[^,]*, $1, .*: installed" "$FLOW/dkms-status"; then
+			echo "nvidia/$s, $1, arm64: installed" >>"$FLOW/dkms-status"
+		fi
 	EOF
 	# modinfo -k KERNEL -n nvidia: DKMS's module if dkms-status has it installed for KERNEL.
 	_stub "$d" modinfo <<-'EOF'
@@ -192,65 +234,5 @@ flow_deb() {
 # no_ansi: stdin without colour escapes (check.sh's OK/WARN/FAIL).
 no_ansi() { sed 's/\x1b\[[0-9;]*m//g'; }
 
-# --- scripts/install.sh ------------------------------------------------------------------------
-FLOW_REL=7.0.0-2027.28-n1x1 FLOW_NV=620.85.02-0ubuntu0.26.04.1
-
-# flow_machine: $FLOW as rtx24 before install.sh: 26.04 arm64 with an N1x GPU (a ProArt P16),
-# Canonical's kernel running with its NVIDIA 620 user space, our packages built in $FLOW/debs.
-flow_machine() {
-	flow_stubs "$FLOW"
-	mkdir -p "$FLOW/debs" "$FLOW/pci/000f:01:00.0" "$FLOW/boot" "$FLOW/grub.d"
-	flow_deb "$FLOW/debs" "linux-image-$FLOW_REL" "$FLOW_REL" "/boot/vmlinuz-$FLOW_REL"
-	flow_deb "$FLOW/debs" "linux-headers-$FLOW_REL" "$FLOW_REL"
-	(cd "$FLOW/debs" && sha256sum ./*.deb >SHA256SUMS)
-	printf 'NAME="Ubuntu"\nVERSION_ID="26.04"\n' >"$FLOW/os-release"
-	printf '0x10de\n' >"$FLOW/pci/000f:01:00.0/vendor" && printf '0x2e06\n' >"$FLOW/pci/000f:01:00.0/device"
-	printf 'ProArt P16 H7607BA\n' >"$FLOW/dmi"
-	printf 'ii %s\n' "nvidia-kernel-common-620=$FLOW_NV" "nvidia-utils-620=$FLOW_NV" \
-		linux-image-7.0.0-2027-nvidia-bos=7.0.0-2027.28 >"$FLOW/dpkg-db"
-	echo 7.0.0-2027-nvidia-bos >"$FLOW/uname-r"
-	printf 'GRUB_DEFAULT=0\n' >"$FLOW/grub"
-	flow_grub_cfg 7.0.0-2027-nvidia-bos >"$FLOW/grub.cfg"
-	flow_grub_cfg "$FLOW_REL" >"$FLOW/grub.cfg-next"
-	mv "$FLOW/bin/dkms" "$FLOW/bin/dkms.off"
-}
-
-# flow_grub_cfg RELEASE: a grub.cfg whose first entry boots RELEASE.
-flow_grub_cfg() { printf "menuentry 'Ubuntu' {\n\tlinux\t/boot/vmlinuz-%s root=x ro\n}\n" "$1"; }
-
-# flow_install ARGS...: install.sh's main, as root would run it, with the stand-ins and $FLOW's
-# files in place of the system's; prints its exit status. Its output: $FLOW/out and $FLOW/err.
-# The packaged nvidia-persistenced unit is $FLOW/unit (none unless a test puts one there), the
-# override $FLOW/override. With FLOW_REPO set, it reads FLOW_REPO/sources (another N1X_REVISION).
-flow_install() {
-	# shellcheck disable=SC2016 # expanded by the inner bash
-	env PATH="$(flow_path)" FLOW="$FLOW" DPKG_INFO="$FLOW/info" BOOT_ROOT="$FLOW/boot" PCI_ROOT="$FLOW/pci" \
-		DMI_PRODUCT="$FLOW/dmi" SB_EFIVAR="$FLOW/no-efivar" LEGACY_STATE="$FLOW/state" LEGACY_PIN="$FLOW/legacy-pin" \
-		NVIDIA_DKMS_CONF="$FLOW/dkms/nvidia.conf" EARLY_DRACUT="$FLOW/dracut/50-i2c-hid-early.conf" \
-		PERSISTENCED_UNIT="$FLOW/unit" PERSISTENCED_OVERRIDE="$FLOW/override" \
-		bash -c '. scripts/install.sh
-			require_root() { :; }
-			[[ -z ${FLOW_REPO-} ]] || REPO=$FLOW_REPO
-			STATE=$FLOW/state GRUB_FILE=$FLOW/grub GRUB_DROPINS=$FLOW/grub.d GRUB_CFG=$FLOW/grub.cfg
-			OS_RELEASE=$FLOW/os-release
-			main "$@"' _ "$@" >"$FLOW/out" 2>"$FLOW/err"
-	echo $?
-}
-
-# flow_err: install.sh's ERROR line(s), $FLOW shown as F.
-flow_err() { grep '^ERROR' "$FLOW/err" | sed "s|$FLOW|F|g"; }
-
-# flow_boot: the kernel images in $FLOW/boot, space-separated, or "none".
-flow_boot() {
-	local f out=()
-	for f in "$FLOW"/boot/vmlinuz-*; do [[ ! -e $f ]] || out+=("${f##*/}"); done
-	echo "${out[*]:-none}"
-}
-
-# flow_ours: what of install.sh's own files exist: the record, the DKMS setting.
-flow_ours() {
-	local s=''
-	[[ ! -e $FLOW/state/installed-by-install.sh ]] || s+="record:$(cat "$FLOW/state/installed-by-install.sh") "
-	[[ ! -e $FLOW/dkms/nvidia.conf ]] || s+="nvidia.conf "
-	echo "${s:-none}"
-}
+# The fake machine and install.sh runner of the install, remove, upgrade and bump flow tests.
+. tests/lib-flow-install.sh

@@ -8,8 +8,9 @@ if command -v dpkg-deb >/dev/null; then
 	FLOW=$T/flow-remove
 	R=$FLOW_REL NV=$FLOW_NV
 	APTI="apt-get -y -q -o Dpkg::Options::=--force-confold"
-	OURS="linux-image-$R linux-headers-$R"
-	installed() { # installed: install.sh has installed our kernel and Ubuntu's DKMS package
+	# Our packages: the kernel's two and our NVIDIA package, which --remove purges whenever dpkg has them.
+	OURS="linux-image-$R linux-headers-$R $FLOW_PKG"
+	installed() { # installed: install.sh has installed our kernel, our NVIDIA package and Ubuntu's
 		flow_machine
 		[[ $(flow_install --debs "$FLOW/debs") -eq 0 ]] || echo "installed: install.sh failed: $(cat "$FLOW/err")" >&2
 		: >"$FLOW/log"
@@ -17,8 +18,8 @@ if command -v dpkg-deb >/dev/null; then
 	db() { cut -d' ' -f2 "$FLOW/dpkg-db" | cut -d= -f1 | paste -sd' '; } # db: the packages dpkg has
 
 	installed
-	# The kernel's removal hook and nvidia-dkms-620-open's prerm take DKMS's builds off, so there is
-	# nothing left to unbuild.
+	# The kernel's removal hook and the DKMS packages' prerms take DKMS's builds off, so there is
+	# nothing left to unbuild; our package's postrm finds no n1x kernel to hand back to Ubuntu's.
 	eq "remove: simulates the purge, purges, refreshes, updates GRUB" \
 		"0|apt-get -s -q purge $OURS nvidia-dkms-620-open|$APTI purge $OURS nvidia-dkms-620-open|update-initramfs -u -k all|update-grub" \
 		"$(flow_install --remove)|$(flow_log)"
@@ -26,6 +27,7 @@ if command -v dpkg-deb >/dev/null; then
 		"$(cat "$FLOW/dkms-status")|$(flow_boot)"
 	eq "remove: Canonical's kernel and the NVIDIA user space stay" \
 		"nvidia-kernel-common-620 nvidia-utils-620 linux-image-7.0.0-2027-nvidia-bos" "$(db)"
+	eq "remove: nothing of ours is left in DKMS, /boot or install.sh's files" "|none|none" "$(cat "$FLOW/dkms-status")|$(flow_boot)|$(flow_ours)"
 	eq "remove: its record and the DKMS setting are gone" "none|no state" \
 		"$(flow_ours)|$([[ -e $FLOW/state ]] && echo state || echo no state)"
 	eq "remove: says GRUB boots Canonical's kernel" "Removed. GRUB boots the newest of Canonical's kernels again." "$(tail -1 "$FLOW/out")"
@@ -56,6 +58,23 @@ if command -v dpkg-deb >/dev/null; then
 			"$(flow_install --remove)|$(flow_log | cut -d'|' -f1)"
 	done
 
+	# --- our NVIDIA package, with or without our kernels --------------------------------------------
+	installed && sed -i "/ linux-\(image\|headers\)-$R=/d" "$FLOW/dpkg-db"
+	eq "remove: our NVIDIA package, without our kernels, is purged" "0|apt-get -s -q purge $FLOW_PKG nvidia-dkms-620-open" \
+		"$(flow_install --remove)|$(flow_log | cut -d'|' -f1)"
+	installed && sed -i "s/^ii \($FLOW_PKG=\)/rc \1/" "$FLOW/dpkg-db"
+	eq "remove: our NVIDIA package with only its config left is purged" "0|apt-get -s -q purge $OURS nvidia-dkms-620-open" \
+		"$(flow_install --remove)|$(flow_log | cut -d'|' -f1)"
+	installed && sed -i "/ $FLOW_PKG=/d" "$FLOW/dpkg-db"
+	eq "remove: without our NVIDIA package, the kernels and Ubuntu's are purged" "0|apt-get -s -q purge linux-image-$R linux-headers-$R nvidia-dkms-620-open" \
+		"$(flow_install --remove)|$(flow_log | cut -d'|' -f1)"
+	# Ubuntu's DKMS package not ours to purge, and our kernel purged by hand before: our package's
+	# postrm has no n1x kernel to hand back; DKMS keeps Ubuntu's module, with no build.
+	installed && rm "$FLOW/state/installed-by-install.sh" && sed -i "/ linux-\(image\|headers\)-$R=/d" "$FLOW/dpkg-db" && rm "$FLOW/boot/vmlinuz-$R"
+	sed -i "/, $R, /d" "$FLOW/dkms-status"
+	eq "remove: only our NVIDIA package to purge; Ubuntu's stays, with no build" "0|apt-get -s -q purge $FLOW_PKG|$APTI purge $FLOW_PKG|update-initramfs -u -k all|update-grub||1" \
+		"$(flow_install --remove)|$(flow_log)|$(cat "$FLOW/dkms-status")|$(grep -c " nvidia-dkms-620-open=" "$FLOW/dpkg-db")"
+
 	# --- the running kernel ------------------------------------------------------------------------
 	installed && echo "$R" >"$FLOW/uname-r"
 	eq "remove the running kernel: warns, and says to reboot" "0|1|Removed. GRUB boots the newest of Canonical's kernels again; reboot." \
@@ -69,7 +88,7 @@ if command -v dpkg-deb >/dev/null; then
 	installed && touch "$FLOW/fail-apt-purge"
 	eq "remove: a failed purge stops it, and the record stays" "1|apt-get -s -q purge $OURS nvidia-dkms-620-open|$APTI purge $OURS nvidia-dkms-620-open|record:nvidia-dkms-620-open nvidia.conf " \
 		"$(flow_install --remove)|$(flow_log)|$(flow_ours)"
-	eq "remove: a failed purge leaves our kernel its NVIDIA driver" "nvidia/620.85.02, $R, aarch64: installed|ii" \
+	eq "remove: a failed purge leaves our kernel its NVIDIA driver" "nvidia/$FLOW_OURS, $R, arm64: installed|ii" \
 		"$(cat "$FLOW/dkms-status")|$(grep " linux-image-$R=" "$FLOW/dpkg-db" | cut -d' ' -f1)"
 	eq "remove: says so, and nothing else" "ERROR: purging $OURS nvidia-dkms-620-open failed (see above); fix that and run --remove again" "$(sed "s|$FLOW|F|g" "$FLOW/err" | grep -e ^ERROR -e ^WARNING)"
 	# apt may remove nvidia-dkms-620-open (its prerm takes every build) before it fails on ours.
@@ -84,7 +103,7 @@ if command -v dpkg-deb >/dev/null; then
 
 	# --- a 7.3 kernel left over (its install.sh's state gone) is purged with ours -------------------
 	installed && printf 'ii %s\n' linux-image-7.3.6-n1x10=7.3.6-n1x10 linux-headers-7.3.6-n1x10=7.3.6-n1x10 >>"$FLOW/dpkg-db"
-	eq "remove: a 7.3 kernel package is ours too" "0|apt-get -s -q purge $OURS linux-image-7.3.6-n1x10 linux-headers-7.3.6-n1x10 nvidia-dkms-620-open" \
+	eq "remove: a 7.3 kernel package is ours too" "0|apt-get -s -q purge linux-image-$R linux-headers-$R linux-image-7.3.6-n1x10 linux-headers-7.3.6-n1x10 $FLOW_PKG nvidia-dkms-620-open" \
 		"$(flow_install --remove)|$(flow_log | cut -d'|' -f1)"
 	unset -f installed db
 	unset FLOW R NV APTI OURS rec

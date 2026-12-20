@@ -1,10 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# Takes nvidia/@DEB_VERSION@ out of DKMS, with every build of it (postrm hands the n1x
+# kernels back to Ubuntu's nvidia-dkms-@NVIDIA_BRANCH@-open).
 set -e
 case "$1" in
 remove | upgrade | deconfigure)
-	if dkms status -m nvidia-n1x -v @NVIDIA_VERSION@ | grep -q .; then
-		dkms remove -m nvidia-n1x -v @NVIDIA_VERSION@ --all || true
+	if dkms status -m nvidia -v @DEB_VERSION@ | grep -q .; then
+		dkms remove -m nvidia -v @DEB_VERSION@ --all
 	fi
 	;;
 esac

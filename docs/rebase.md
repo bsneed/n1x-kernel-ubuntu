@@ -4,7 +4,7 @@ What to do each time Canonical publishes a new `linux-nvidia-bos` in
 [ppa:canonical-nvidia/rtx-spark](https://launchpad.net/~canonical-nvidia/+archive/ubuntu/rtx-spark):
 boot theirs to see what it fixes, then rebuild ours on their source with only the patches it
 still needs. The examples move from 7.0.0-2027.28 to a made-up 7.0.0-2028.29; put in the real
-version.
+version. When Ubuntu updates NVIDIA instead, see [NVIDIA: a new user space](#nvidia-a-new-user-space).
 
 Nothing here is automated, and the procedure has not been run yet: 7.0.0-2027.28 is the first
 Canonical base.
@@ -102,6 +102,7 @@ Then edit `sources`:
 | `BASE_CONFIG_PATH` | `usr/src/linux-headers-7.0.0-2028-nvidia-bos/.config` |
 | `BASE_CONFIG_FILE_SHA256` | the SHA-256 of that `.config` |
 | `N1X_REVISION` | `1`, with a line in the comment above it: the new base, which patches it carries and which it dropped |
+| `NVIDIA_N1X_REVISION` | raised by one: the NVIDIA package is rebuilt from the new commit, which it records, so it is other files under the same version (TODO.md) |
 
 The comments in `sources`, `config/n1x.config`'s header and `tests/t-lib.sh` name 7.0.0-2027.28
 too; `t-lib.sh` checks the pinned release and file names, so update its expectations with them.
@@ -142,50 +143,10 @@ patch -d "$T" -p1 --forward --batch --dry-run --fuzz=0 < "$P"; echo "forward: $?
 names every file it checks and says which it would skip (`Reversed (or previously applied) patch
 detected`, `Unreversed patch detected`) and which hunks fail.
 
-0010–0018 are one series: each later patch rewrites lines of the earlier ones. If Canonical has
-some of the later ones too, P can't reverse on its own: with 0010–0012 in Canonical's tree,
-0010's reverse run fails 1 hunk of 10, and with 0010–0015, 3 of 10, though all of 0010 is there.
-So when P is one of them, judge the series from its end, on the same tree, after the two dry
-runs. This finds the last patch of the series that reverses on its own (the end of what Canonical
-carries), then reverses from there down to P, for real, in bash or zsh. It changes the tree, so
-unpack it afresh for any other check:
+0010–0018 are one series, in which each later patch rewrites lines of the earlier ones: when P is
+one of them, its reverse run alone can't tell, and
+[rebase-r8152.md](rebase-r8152.md) says how to judge the series instead.
 
-```sh
-top=
-for q in $(ls -r patches/ubuntu/001[0-8]-*.patch); do
-	[[ $q < $P ]] && break
-	if [[ -z $top ]]; then
-		patch -d "$T" -p1 -R --forward --batch --dry-run --fuzz=0 --quiet < "$q" > /dev/null || continue
-		top=$q
-	fi
-	patch -d "$T" -p1 -R --forward --batch --fuzz=0 --quiet < "$q" || { echo "stopped: $q"; break; }
-	echo "carried: $q"
-done
-```
-
-The loop prints nothing, too, when Canonical's last patch of the series differs from ours (a
-backport that resolved a conflict, say): that patch doesn't reverse, and the ones under it can't
-reverse beneath it. So when it prints no `carried:`, look for the series in Canonical's changelog,
-which lists upstream subjects and wraps the long ones. This prints each subject of 0010–0018 that
-it names (`tr` undoes the wrapping; the `awk` joins a folded `Subject:`):
-
-```sh
-grep -oF -f <(awk '/^Subject: /{s=$0; next} s && /^[ \t]/{s=s $0; next}
-	s{gsub(/[ \t]+/, " ", s); sub(/^Subject: (\[PATCH[^]]*\] )?/, "", s); print s; s=""}' \
-	patches/ubuntu/001[0-8]-*.patch) <(tr -s ' \n' '  ' < "$T/debian.nvidia-bos/changelog") |
-	sort -u
-```
-
-- **For 0010–0018, `carried:` down to P and no `stopped:`: Canonical carries P up to the last
-  `carried:` patch, all of them in full.** Delete each of them as below (reverse 0), then run
-  `--prepare-only` again: the next patch of the series applies, or fails and gets this step again.
-  No `carried:` line and no subject from the changelog means Canonical doesn't carry the series
-  from P on; judge P by its own reverse run, as for any other patch. `stopped:` means Canonical's
-  series differs from ours at that patch, or later commits in Canonical's tree changed its lines
-  (as a 7.2+ base would, with upstream's 115553b80f77, b7ebbf9f7aea and f93836b23677 on top of
-  the series). No `carried:` line but a subject from the changelog means Canonical has some of
-  the series, with its own version of the last patch it has. Either way, compare ours with
-  Canonical's commits by hand.
 - **Reverse 0: Canonical carries it.** Only when the whole patch reverses cleanly, every file and
   every hunk. Delete the patch, its tests and its fixtures, add a line to
   [patches/ubuntu/README.md](../patches/ubuntu/README.md) under the table saying when and why it
@@ -193,8 +154,8 @@ grep -oF -f <(awk '/^Subject: /{s=$0; next} s && /^[ \t]/{s=s $0; next}
   that series, so drop the patches Canonical has from `r8152_series` (or the whole test, with its
   `r8152.c` fixture, when all of them went).
 - **Reverse 1, but some files or hunks reverse cleanly: Canonical carries part of it.** For
-  0010–0018, only when the loop above printed no `carried:` and the changelog names none of the
-  series. Don't delete it. Rebase it to the hunks that remain: take out what reversed cleanly,
+  0010–0018, only when [rebase-r8152.md](rebase-r8152.md)'s loop printed no `carried:` and the
+  changelog names none of the series. Don't delete it. Rebase it to the hunks that remain: take out what reversed cleanly,
   keep the rest, and check the result on a fresh tree again (forward 0). Say in its header and
   its doc what Canonical took and in which version, and drop the tests and fixtures of what went.
 - **Reverse 1 and nothing reverses: it no longer fits.** Refresh it against the new tree, keeping
@@ -235,7 +196,7 @@ the real `.dsc` when `build/dl` has it.
 
 ```sh
 bash tests/run.sh
-shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm
+shellcheck scripts/*.sh tests/*.sh nvidia-dkms/postinst nvidia-dkms/prerm nvidia-dkms/postrm nvidia-dkms/kernel-postinst nvidia-dkms/kernel-prerm
 ```
 
 Commit, so that the build runs from a clean checkout.
@@ -262,13 +223,74 @@ list again on ours.
 ## 7. Purge the previous release
 
 When the new one is good, purge our previous release, never the running kernel (`uname -r`).
-Take DKMS's NVIDIA build for it off first if `dkms status` lists it under `arm64` (DKMS's kernel
-removal hook looks only under `aarch64`; [install.md](install.md#updates)):
+Our NVIDIA package's removal hook takes DKMS's NVIDIA builds for it off
+([install.md](install.md#updates)):
 
 ```sh
-dkms status
-sudo dkms unbuild nvidia/620.85.02 -k 7.0.0-2027.28-n1x1 -a arm64
 sudo apt purge linux-image-7.0.0-2027.28-n1x1 linux-headers-7.0.0-2027.28-n1x1
 ```
 
 Canonical's own older kernels go as apt removes them (`apt autoremove`), as usual.
+
+## NVIDIA: a new user space
+
+When Ubuntu updates NVIDIA 620 (`nvidia-kernel-common-620` and the rest, 620.85.03 say),
+`apt full-upgrade` takes it as usual and DKMS builds Ubuntu's `nvidia-dkms-620-open` 620.85.03
+for our kernel, so it boots with a matching driver, but without `patches/nvidia/0009`:
+`check.sh` warns `patches/nvidia/0009 is not applied: the NVIDIA user space is 620.85.03 and
+n1x-nvidia-dkms-620-open is for 620.85.02` (or, where `install.sh` never installed ours, `...
+is not installed, and this checkout builds it for 620.85.02, not for the NVIDIA user space
+620.85.03`). To get 0009 back, rebuild our package on that version:
+
+1. Download NVIDIA's tarball and its published SHA-256, in an empty directory outside the
+   checkout (in the checkout it would be an untracked file: the package would record a `-dirty`
+   commit, and `build.sh` refuses such a checkout):
+
+   ```sh
+   R=$(pwd)  # the checkout
+   NV=620.85.03
+   URL=https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-$NV.tar.xz
+   mkdir ~/n1x-nvidia-$NV && cd ~/n1x-nvidia-$NV
+   curl -fLO "$URL" && curl -fLO "$URL.sha256sum"
+   sha256sum NVIDIA-kernel-module-source-$NV.tar.xz; cat NVIDIA-kernel-module-source-$NV.tar.xz.sha256sum
+   tar -xf NVIDIA-kernel-module-source-$NV.tar.xz
+   ```
+
+2. Pin it in `$R/sources`: `NVIDIA_VERSION` (`$NV`, the user space's upstream version),
+   `NVIDIA_URL`, `NVIDIA_SHA256` (the sum both printed), and `NVIDIA_N1X_REVISION` back at `1`,
+   with a line in the comment above it.
+3. Check the patches on it. In the checkout (`$R`):
+   - 0009: `patch -d ~/n1x-nvidia-$NV/NVIDIA-kernel-module-source-$NV -p1 --dry-run --fuzz=0
+     <$R/patches/nvidia/0009-report-usb-c-connectors-as-displayport.patch`. If it applies, add
+     `Checked against 620.85.03: unchanged.` to its bracketed note; if not, rebase it there,
+     keeping its author, and say what changed in the note. If NVIDIA reports USB-C connectors as
+     DisplayPort itself, drop 0009 and the package. Update the table in
+     [patches/nvidia/README.md](../patches/nvidia/README.md) for `later/`.
+   - Ubuntu's DKMS build of that version: its `dkms.conf` and `patches/`, which the update
+     installed in `/usr/src/nvidia-$NV/` (from `debian/dkms_nvidia_open.conf` and
+     `debian/open-kernel/patches/` of Ubuntu's `nvidia-graphics-drivers-620` source package).
+     Compare its patches with `nvidia-dkms/patches/` (theirs have no `kernel-open/` in their
+     paths), and carry over each one whose `PATCH_MATCH` takes our kernels (or that has none):
+     put it in `nvidia-dkms/patches/` as `ubuntu-<its name without buildfix_kernel_, _ as ->`,
+     with `kernel-open/` in its paths, and give it a `PATCH[n]`/`PATCH_MATCH[n]` pair in
+     `nvidia-dkms/dkms.conf`, with Ubuntu's `PATCH_MATCH`. DKMS applies only what `PATCH[]`
+     lists, and so does step 4's test build, for its kernel. Copy its `dkms.conf`
+     to `$R/tests/fixtures/nvidia-dkms-620-open-$NV.dkms.conf`, delete the old one, and point
+     `tests/t-nvidia-pkg.sh` at it: it checks that `nvidia-dkms/dkms.conf` builds as Ubuntu's,
+     with the same patches for our kernels, so one not carried over fails it.
+4. `cd "$R"`, `bash tests/run.sh`, then commit, so the package records a clean commit. A full
+   `scripts/build.sh` rebuilds the kernel too, and a kernel built from another commit is other
+   files under the same version, which `install.sh` refuses (raise `N1X_REVISION` then, for a
+   new kernel release). To keep the installed kernel, build the NVIDIA package alone, against its
+   headers, next to its packages from the last build (`out/` of that commit):
+
+   ```sh
+   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) bash scripts/nvidia-dkms.sh \
+   	--tarball ~/n1x-nvidia-$NV/NVIDIA-kernel-module-source-$NV.tar.xz --out out \
+   	--test-kernel /usr/src/linux-headers-7.0.0-2027.28-n1x1
+   (cd out && sha256sum ./*.deb >SHA256SUMS)
+   ```
+
+5. `sudo bash scripts/install.sh`, `sudo reboot`, then `bash scripts/check.sh` in the checkout:
+   it shows `OK NVIDIA 620.85.03 with patches/nvidia/0009 (DKMS nvidia/620.85.03-n1x1)`. Delete
+   `~/n1x-nvidia-620.85.03` (the new shell has no `$NV`).
