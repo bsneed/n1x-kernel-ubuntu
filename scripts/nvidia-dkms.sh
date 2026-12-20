@@ -77,8 +77,8 @@ if [[ -n $TEST_KERNEL ]]; then
 	rm -rf "$WORK/test"
 	cp -a "$TREE" "$WORK/test"
 	# The patches DKMS applies for this kernel (dkms.conf's PATCH[] and PATCH_MATCH[]), as DKMS does.
-	TEST_RELEASE=$(cat "$TEST_KERNEL/include/config/kernel.release" 2>/dev/null) && [[ -n $TEST_RELEASE ]] ||
-		die "$TEST_KERNEL has no include/config/kernel.release (not a kernel's headers?)"
+	TEST_RELEASE=$(cat "$TEST_KERNEL/include/config/kernel.release" 2>/dev/null) || TEST_RELEASE=
+	[[ -n $TEST_RELEASE ]] || die "$TEST_KERNEL has no include/config/kernel.release (not a kernel's headers?)"
 	TEST_PATCHES=$(dkms_patches "$TREE/dkms.conf" "$TEST_RELEASE") || die "cannot read dkms.conf's patches"
 	for p in $TEST_PATCHES; do
 		[[ -f $WORK/test/patches/$p ]] || die "dkms.conf's PATCH[] names $p, which nvidia-dkms/patches does not have"

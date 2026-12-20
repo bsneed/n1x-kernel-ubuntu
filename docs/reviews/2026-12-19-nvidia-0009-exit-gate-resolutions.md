@@ -46,3 +46,25 @@ Evidence:
 
   The copies were deleted afterwards.
 - No kernel input changed. `nvidia-dkms/dkms.conf` is unchanged.
+
+## The owner's ruling and the verification
+
+EGA-01 and EGA-02 were raised as new correctness findings at the exit gate, which the brief says
+go to the owner. The owner ruled (2026-12-19): fix all eight and verify them once. That one
+verification is the last review on PR #9. If it finds a fix wrong or incomplete, correct that fix,
+confirm it with its tests, and stop, without another reviewer. Then mark the PR ready once CI on
+the final head is final and green.
+
+The verification is in
+[2026-12-19-nvidia-0009-exit-gate-verification.md](2026-12-19-nvidia-0009-exit-gate-verification.md).
+It was done at `d1fc06a`, and all eight are VERIFIED-FIXED: each fix was reverted, and its new
+tests then failed. `tests/run.sh` passes 2585/0/1. Outside scope it notes one ordering already
+disclosed above: a purge that removes ours before the n1x image could print a "no NVIDIA driver"
+warning for a kernel about to go. That is a message only, not reproduced, and left as is.
+
+After the verification, CI's lint failed on `d1fc06a`. Its shellcheck, older than the local
+0.11.0, flagged SC2015 on a line the EGB fix added (`scripts/nvidia-dkms.sh`, the
+`kernel.release` read). The line was rewritten as an assignment and a separate test, which
+behaves the same: a missing or empty `kernel.release` still dies, and a probe checked both cases
+and the good one. `tests/run.sh` passes 2585/0/1 and shellcheck exits 0. Per the ruling, no
+further review was run.
